@@ -1,0 +1,109 @@
+import { NextRequest, NextResponse } from 'next/server';
+import { prisma } from '@/lib/db';
+import { requireAuth, requireRole } from '@/lib/auth';
+
+export async function GET(req: NextRequest) {
+  const auth = await requireAuth();
+  if (auth.error) return auth.error;
+
+  const { user } = auth;
+  const classIdFilter = req.nextUrl.searchParams.get('classId');
+
+  const whereClause =
+    user.role === 'admin'
+      ? classIdFilter
+        ? { classId: classIdFilter }
+        : {}
+      : {
+          ...(classIdFilter ? { classId: classIdFilter } : {}),
+          class: {
+            members: {
+              some: { userId: user.id },
+            },
+          },
+        };
+
+  const assignments = await prisma.assignment.findMany({
+    where: whereClause,
+    include: {
+      class: { select: { id: true, name: true } },
+      exam: {
+        select: {
+          id: true,
+          title: true,
+          section: true,
+          modules: {
+            select: {
+              id: true,
+              timeLimitMin: true,
+              _count: { select: { questions: true } },
+            },
+          },
+        },
+      },
+      attempts:
+        user.role === 'student'
+          ? {
+              where: { studentId: user.id },
+              orderBy: { startedAt: 'desc' },
+            }
+          : {
+              include: {
+                student: { select: { id: true, fullName: true, email: true } },
+              },
+              orderBy: { startedAt: 'desc' },
+            },
+    },
+    orderBy: { createdAt: 'desc' },
+  });
+
+  return NextResponse.json({ assignments });
+}
+
+export async function POST(req: NextRequest) {
+  const auth = await requireRole(['admin', 'ta']);
+  if (auth.error) return auth.error;
+
+  try {
+    const body = await req.json();
+    const classId = String(body?.classId || '').trim();
+    const title = String(body?.title || '').trim();
+    const taskType = body?.taskType === 'manual_task' ? 'manual_task' : 'webtest';
+    const examId = taskType === 'webtest' ? String(body?.examId || '').trim() : null;
+    const instructions = body?.instructions ? String(body.instructions) : null;
+    const dueAt = body?.dueAt ? new Date(body.dueAt) : null;
+    const maxAttempts = Math.max(1, Number(body?.maxAttempts) || 3);
+    const answerPolicy = ['immediate', 'after_deadline', 'never'].includes(String(body?.answerPolicy))
+      ? String(body.answerPolicy)
+      : 'immediate';
+
+    if (!classId || !title) {
+      return NextResponse.json({ error: 'Thiếu lớp học hoặc tiêu đề bài giao.' }, { status: 400 });
+    }
+    if (taskType === 'webtest' && !examId) {
+      return NextResponse.json({ error: 'Bài webtest cần chọn đề thi.' }, { status: 400 });
+    }
+
+    const assignment = await prisma.assignment.create({
+      data: {
+        classId,
+        examId,
+        title,
+        taskType,
+        instructions,
+        dueAt,
+        maxAttempts,
+        answerPolicy,
+        createdBy: auth.user.id,
+      },
+      include: {
+        class: { select: { id: true, name: true } },
+        exam: { select: { id: true, title: true } },
+      },
+    });
+
+    return NextResponse.json({ assignment }, { status: 201 });
+  } catch {
+    return NextResponse.json({ error: 'Không thể giao bài tập.' }, { status: 500 });
+  }
+}
