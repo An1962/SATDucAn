@@ -1,0 +1,259 @@
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+model User {
+  id           String   @id @default(cuid())
+  email        String   @unique
+  passwordHash String   @map("password_hash")
+  fullName     String   @map("full_name")
+  role         String   @default("student") // admin | ta | student
+  phone        String?
+  parentPhone  String?  @map("parent_phone")
+  parentEmail  String?  @map("parent_email")
+  avatarUrl    String?  @map("avatar_url")
+  createdAt    DateTime @default(now()) @map("created_at")
+
+  classMemberships  ClassMember[]
+  createdExams      Exam[]             @relation("ExamCreator")
+  assignments       Assignment[]       @relation("AssignmentCreator")
+  attempts          Attempt[]
+  errorLogs         ErrorLog[]
+  attendanceRecords AttendanceRecord[]
+  parentReports     ParentReport[]
+
+  @@map("users")
+}
+
+model Class {
+  id           String   @id @default(cuid())
+  name         String
+  courseLevel  String   @default("Foundation") @map("course_level")
+  scheduleText String?  @map("schedule_text")
+  status       String   @default("active")
+  createdAt    DateTime @default(now()) @map("created_at")
+
+  members       ClassMember[]
+  assignments   Assignment[]
+  studySessions StudySession[]
+  parentReports ParentReport[]
+
+  @@map("classes")
+}
+
+model ClassMember {
+  id         String   @id @default(cuid())
+  classId    String   @map("class_id")
+  userId     String   @map("user_id")
+  memberRole String   @default("student") @map("member_role") // ta | student
+  joinedAt   DateTime @default(now()) @map("joined_at")
+
+  class Class @relation(fields: [classId], references: [id], onDelete: Cascade)
+  user  User  @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@unique([classId, userId])
+  @@map("class_members")
+}
+
+model Exam {
+  id          String   @id @default(cuid())
+  title       String
+  examType    String   @default("homework") @map("exam_type") // homework | topical | full_sat
+  section     String   @default("rw") // rw | math | full
+  configJson  String   @default("{}") @map("config_json")
+  isPublished Boolean  @default(true) @map("is_published")
+  createdBy   String   @map("created_by")
+  createdAt   DateTime @default(now()) @map("created_at")
+
+  creator     User         @relation("ExamCreator", fields: [createdBy], references: [id])
+  modules     ExamModule[]
+  assignments Assignment[]
+
+  @@map("exams")
+}
+
+model ExamModule {
+  id               String @id @default(cuid())
+  examId           String @map("exam_id")
+  section          String @default("rw") // rw | math
+  moduleIndex      Int    @default(1) @map("module_index") // 1 | 2
+  difficultyTier   String @default("base") @map("difficulty_tier") // base | easy | hard
+  timeLimitMin     Int    @default(32) @map("time_limit_min")
+  routingThreshold Int?   @map("routing_threshold")
+
+  exam      Exam       @relation(fields: [examId], references: [id], onDelete: Cascade)
+  questions Question[]
+
+  @@map("exam_modules")
+}
+
+model Question {
+  id              String  @id @default(cuid())
+  moduleId        String  @map("module_id")
+  orderIndex      Int     @default(0) @map("order_index")
+  externalId      String? @map("external_id")
+  type            String  @default("mcq") // mcq | spr
+  skill           String  @default("")
+  difficulty      String  @default("") // easy | medium | hard | ''
+  stimulusHtml    String  @default("") @map("stimulus_html")
+  stemHtml        String  @default("") @map("stem_html")
+  optionsJson     String  @default("{}") @map("options_json")
+  correctAnswer   String  @default("") @map("correct_answer")
+  explPassageHtml String  @default("") @map("expl_passage_html")
+  explAnswerHtml  String  @default("") @map("expl_answer_html")
+
+  module         ExamModule      @relation(fields: [moduleId], references: [id], onDelete: Cascade)
+  attemptAnswers AttemptAnswer[]
+  errorLogs      ErrorLog[]
+
+  @@map("questions")
+}
+
+model Assignment {
+  id           String    @id @default(cuid())
+  examId       String?   @map("exam_id")
+  classId      String    @map("class_id")
+  title        String
+  taskType     String    @default("webtest") @map("task_type") // webtest | manual_task
+  instructions String?
+  openAt       DateTime  @default(now()) @map("open_at")
+  dueAt        DateTime? @map("due_at")
+  maxAttempts  Int       @default(3) @map("max_attempts")
+  answerPolicy String    @default("immediate") @map("answer_policy") // immediate | after_deadline | never
+  createdBy    String    @map("created_by")
+  createdAt    DateTime  @default(now()) @map("created_at")
+
+  exam     Exam?     @relation(fields: [examId], references: [id], onDelete: SetNull)
+  class    Class     @relation(fields: [classId], references: [id], onDelete: Cascade)
+  creator  User      @relation("AssignmentCreator", fields: [createdBy], references: [id])
+  attempts Attempt[]
+
+  @@map("assignments")
+}
+
+model Attempt {
+  id                 String    @id @default(cuid())
+  assignmentId       String    @map("assignment_id")
+  studentId          String    @map("student_id")
+  taskType           String    @default("webtest") @map("task_type") // webtest | manual_task
+  status             String    @default("in_progress") // in_progress | submitted | graded
+  currentModuleIndex Int       @default(1) @map("current_module_index") // 1 | 2
+  module2Tier        String?   @map("module2_tier") // easy | hard
+  startedAt          DateTime  @default(now()) @map("started_at")
+  submittedAt        DateTime? @map("submitted_at")
+  elapsedSec         Int       @default(0) @map("elapsed_sec")
+  rawCorrect         Int       @default(0) @map("raw_correct")
+  rawTotal           Int       @default(0) @map("raw_total")
+  scaledRw           Int?      @map("scaled_rw")
+  scaledMath         Int?      @map("scaled_math")
+  totalScore         Int?      @map("total_score")
+  manualScore        Float?    @map("manual_score")
+  taFeedback         String?   @map("ta_feedback")
+  stateJson          String    @default("{}") @map("state_json")
+
+  assignment Assignment      @relation(fields: [assignmentId], references: [id], onDelete: Cascade)
+  student    User            @relation(fields: [studentId], references: [id], onDelete: Cascade)
+  answers    AttemptAnswer[]
+
+  @@map("attempts")
+}
+
+model AttemptAnswer {
+  id           String  @id @default(cuid())
+  attemptId    String  @map("attempt_id")
+  questionId   String  @map("question_id")
+  userAnswer   String  @default("") @map("user_answer")
+  isCorrect    Boolean @default(false) @map("is_correct")
+  isMarked     Boolean @default(false) @map("is_marked")
+  timeSpentSec Int     @default(0) @map("time_spent_sec")
+
+  attempt  Attempt  @relation(fields: [attemptId], references: [id], onDelete: Cascade)
+  question Question @relation(fields: [questionId], references: [id], onDelete: Cascade)
+
+  @@unique([attemptId, questionId])
+  @@map("attempt_answers")
+}
+
+model ScoringTable {
+  id          String @id @default(cuid())
+  section     String // rw | math
+  module2Tier String @map("module2_tier") // easy | hard
+  rawCorrect  Int    @map("raw_correct")
+  scaledScore Int    @map("scaled_score") // 200..800
+
+  @@unique([section, module2Tier, rawCorrect])
+  @@map("scoring_tables")
+}
+
+model ErrorLog {
+  id            String    @id @default(cuid())
+  studentId     String    @map("student_id")
+  questionId    String    @map("question_id")
+  lastAttemptId String?   @map("last_attempt_id")
+  userAnswer    String    @default("") @map("user_answer")
+  userNote      String    @default("") @map("user_note")
+  starred       Boolean   @default(false)
+  stage         Int       @default(0) // 0..12 SM-2 stage
+  dueAt         DateTime  @default(now()) @map("due_at")
+  reviewedAt    DateTime? @map("reviewed_at")
+  times         Int       @default(0)
+  lapses        Int       @default(0)
+  resolved      Boolean   @default(false)
+  updatedAt     DateTime  @updatedAt @map("updated_at")
+
+  student  User     @relation(fields: [studentId], references: [id], onDelete: Cascade)
+  question Question @relation(fields: [questionId], references: [id], onDelete: Cascade)
+
+  @@unique([studentId, questionId])
+  @@map("error_logs")
+}
+
+model StudySession {
+  id          String   @id @default(cuid())
+  classId     String   @map("class_id")
+  sessionDate DateTime @default(now()) @map("session_date")
+  topic       String
+  createdBy   String   @map("created_by")
+  createdAt   DateTime @default(now()) @map("created_at")
+
+  class   Class              @relation(fields: [classId], references: [id], onDelete: Cascade)
+  records AttendanceRecord[]
+
+  @@map("study_sessions")
+}
+
+model AttendanceRecord {
+  id        String  @id @default(cuid())
+  sessionId String  @map("session_id")
+  studentId String  @map("student_id")
+  status    String  @default("present") // present | late | absent_excused | absent_unexcused
+  note      String?
+
+  session StudySession @relation(fields: [sessionId], references: [id], onDelete: Cascade)
+  student User         @relation(fields: [studentId], references: [id], onDelete: Cascade)
+
+  @@unique([sessionId, studentId])
+  @@map("attendance_records")
+}
+
+model ParentReport {
+  id          String    @id @default(cuid())
+  studentId   String    @map("student_id")
+  classId     String    @map("class_id")
+  periodLabel String    @map("period_label")
+  summaryJson String    @default("{}") @map("summary_json")
+  taComment   String    @default("") @map("ta_comment")
+  shareToken  String    @unique @map("share_token")
+  expiresAt   DateTime? @map("expires_at")
+  createdAt   DateTime  @default(now()) @map("created_at")
+
+  student User  @relation(fields: [studentId], references: [id], onDelete: Cascade)
+  class   Class @relation(fields: [classId], references: [id], onDelete: Cascade)
+
+  @@map("parent_reports")
+}

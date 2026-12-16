@@ -1,0 +1,68 @@
+import { NextRequest, NextResponse } from 'next/server';
+import bcrypt from 'bcryptjs';
+import { prisma } from '@/lib/db';
+import { requireRole } from '@/lib/auth';
+
+export async function POST(
+  req: NextRequest,
+  context: { params: Promise<{ id: string }> },
+) {
+  const auth = await requireRole(['admin', 'ta']);
+  if (auth.error) return auth.error;
+
+  const { id: classId } = await context.params;
+  try {
+    const body = await req.json();
+    const email = String(body?.email || '').trim().toLowerCase();
+    const fullName = String(body?.fullName || '').trim();
+    const memberRole = body?.memberRole === 'ta' ? 'ta' : 'student';
+    const parentEmail = body?.parentEmail ? String(body.parentEmail).trim() : null;
+    const parentPhone = body?.parentPhone ? String(body.parentPhone).trim() : null;
+
+    if (!email) {
+      return NextResponse.json({ error: 'Vui lòng nhập email học viên/trợ giảng.' }, { status: 400 });
+    }
+
+    let targetUser = await prisma.user.findUnique({ where: { email } });
+    if (!targetUser) {
+      if (!fullName) {
+        return NextResponse.json(
+          { error: 'Tài khoản chưa tồn tại. Vui lòng nhập thêm họ tên để tạo mới.' },
+          { status: 400 },
+        );
+      }
+      const passwordHash = await bcrypt.hash(String(body?.password || '123456'), 10);
+      targetUser = await prisma.user.create({
+        data: {
+          email,
+          fullName,
+          passwordHash,
+          role: memberRole,
+          parentEmail,
+          parentPhone,
+        },
+      });
+    }
+
+    const membership = await prisma.classMember.upsert({
+      where: {
+        classId_userId: { classId, userId: targetUser.id },
+      },
+      update: { memberRole },
+      create: {
+        classId,
+        userId: targetUser.id,
+        memberRole,
+      },
+      include: {
+        user: {
+          select: { id: true, email: true, fullName: true, role: true, parentEmail: true, parentPhone: true },
+        },
+      },
+    });
+
+    return NextResponse.json({ member: membership }, { status: 201 });
+  } catch {
+    return NextResponse.json({ error: 'Không thể thêm thành viên vào lớp.' }, { status: 500 });
+  }
+}

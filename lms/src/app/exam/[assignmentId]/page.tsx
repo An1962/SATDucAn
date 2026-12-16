@@ -1,0 +1,55 @@
+'use client';
+
+import { useEffect, useState } from 'react';
+import { useParams, useRouter } from 'next/navigation';
+import { ExamRunnerFrame, type RunnerPayload } from '@/components/exam/ExamRunnerFrame';
+
+export default function ExamRunnerPage() {
+  const params = useParams<{ assignmentId: string }>();
+  const router = useRouter();
+  const [payload, setPayload] = useState<RunnerPayload | null>(null);
+  const [error, setError] = useState('');
+
+  useEffect(() => {
+    async function startOrResume() {
+      const res = await fetch('/api/attempts', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ assignmentId: params.assignmentId }),
+      });
+      const data = await res.json();
+      if (!res.ok) {
+        setError(data.error || 'Không thể mở bài thi.');
+        return;
+      }
+      setPayload(data.runnerPayload);
+    }
+    startOrResume();
+  }, [params.assignmentId]);
+
+  if (error) {
+    return (
+      <div className="min-h-screen flex items-center justify-center bg-slate-100 p-4">
+        <div className="bg-white p-6 rounded-xl border border-red-200 max-w-md w-full text-center space-y-4">
+          <p className="text-red-600 font-bold">{error}</p>
+          <button
+            onClick={() => router.push('/student')}
+            className="px-4 py-2 rounded-lg bg-[#003366] text-white font-bold text-sm cursor-pointer"
+          >
+            Quay lại danh sách bài tập
+          </button>
+        </div>
+      </div>
+    );
+  }
+
+  if (!payload) {
+    return (
+      <div className="min-h-screen flex items-center justify-center bg-slate-100 text-slate-600 font-semibold">
+        Đang tải giao diện làm bài Bluebook SAT...
+      </div>
+    );
+  }
+
+  return <ExamRunnerFrame payload={payload} />;
+}
