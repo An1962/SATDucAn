@@ -1,0 +1,308 @@
+'use client';
+
+import Link from 'next/link';
+import { useState } from 'react';
+import { usePathname, useRouter } from 'next/navigation';
+import type { SessionUser } from '@/lib/auth';
+
+interface NavGroup {
+  title: string;
+  items: Array<{ href: string; label: string; adminOnly?: boolean }>;
+}
+
+const STAFF_GROUPS: NavGroup[] = [
+  {
+    title: 'Vận hành lớp học',
+    items: [
+      { href: '/admin/classes', label: 'Lớp học & Giao bài' },
+      { href: '/ta/attendance', label: 'Điểm danh' },
+      { href: '/ta/gradebook', label: 'Bảng điểm (Ma trận)' },
+      { href: '/ta/assignments', label: 'Chấm bài & Theo dõi' },
+    ],
+  },
+  {
+    title: 'Nội dung & Đề thi',
+    items: [
+      { href: '/admin/courses', label: 'Khóa học 5 Tab' },
+      { href: '/admin/exams', label: 'Ngân hàng đề (v5)' },
+      { href: '/admin/instructors', label: 'Giảng viên', adminOnly: true },
+    ],
+  },
+  {
+    title: 'Tuyển sinh & Báo cáo',
+    items: [
+      { href: '/admin/leads', label: 'Khách tự đăng ký (Leads)', adminOnly: true },
+      { href: '/admin/students/import', label: 'Import Học viên', adminOnly: true },
+      { href: '/ta/reports', label: 'Báo cáo Phụ huynh' },
+      { href: '/admin/analytics', label: 'Thống kê trung tâm', adminOnly: true },
+    ],
+  },
+];
+
+export function DashboardShell({
+  user,
+  children,
+}: {
+  user: SessionUser;
+  children: React.ReactNode;
+}) {
+  const pathname = usePathname();
+  const router = useRouter();
+  const [sidebarCollapsed, setSidebarCollapsed] = useState(false);
+  const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
+  const [showPwdModal, setShowPwdModal] = useState(false);
+  const [currentPassword, setCurrentPassword] = useState('');
+  const [newPassword, setNewPassword] = useState('');
+  const [confirmPassword, setConfirmPassword] = useState('');
+  const [pwdMsg, setPwdMsg] = useState<{ type: 'ok' | 'err'; text: string } | null>(null);
+  const [savingPwd, setSavingPwd] = useState(false);
+
+  const isStaff = user.role === 'admin' || user.role === 'ta';
+  const roleLabel =
+    user.role === 'admin' ? 'Admin' : user.role === 'ta' ? 'Trợ giảng' : 'Học sinh';
+
+  async function handleLogout() {
+    await fetch('/api/auth/logout', { method: 'POST' });
+    router.push('/login');
+    router.refresh();
+  }
+
+  async function handleChangePassword(e: React.FormEvent) {
+    e.preventDefault();
+    setPwdMsg(null);
+    if (newPassword !== confirmPassword) {
+      setPwdMsg({ type: 'err', text: 'Mật khẩu xác nhận không khớp.' });
+      return;
+    }
+    setSavingPwd(true);
+    try {
+      const res = await fetch('/api/auth/change-password', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ currentPassword, newPassword }),
+      });
+      const data = await res.json();
+      if (res.ok) {
+        setPwdMsg({ type: 'ok', text: data.message || 'Đổi mật khẩu thành công!' });
+        setCurrentPassword('');
+        setNewPassword('');
+        setConfirmPassword('');
+      } else {
+        setPwdMsg({ type: 'err', text: data.error || 'Không thể đổi mật khẩu.' });
+      }
+    } finally {
+      setSavingPwd(false);
+    }
+  }
+
+  return (
+    <div className="min-h-screen flex flex-col bg-slate-50">
+      {/* Compact Top Header */}
+      <header className="bg-[#003366] text-white border-b-4 border-[#FFD700] sticky top-0 z-40 shadow">
+        <div className="px-4 h-14 flex items-center justify-between gap-3">
+          <div className="flex items-center gap-3 min-w-0">
+            {isStaff && (
+              <button
+                type="button"
+                onClick={() => {
+                  if (window.innerWidth < 1024) setMobileMenuOpen((v) => !v);
+                  else setSidebarCollapsed((v) => !v);
+                }}
+                title="Thu gọn / Mở rộng Sidebar"
+                className="px-2.5 py-1 rounded-lg bg-white/10 hover:bg-white/20 text-xs font-bold cursor-pointer shrink-0"
+              >
+                {sidebarCollapsed ? '☰' : '‹'}
+              </button>
+            )}
+            <Link href="/" className="font-black text-base sm:text-lg tracking-wide truncate">
+              SAT THỦ KHOA <span className="text-[#FFD700]">ĐỨC AN</span>
+            </Link>
+
+            {!isStaff && (
+              <nav className="flex items-center gap-1.5 text-xs sm:text-sm font-semibold ml-3">
+                <Link
+                  href="/student/courses"
+                  className={`px-3 py-1.5 rounded-lg whitespace-nowrap transition ${
+                    pathname.startsWith('/student/courses')
+                      ? 'bg-[#FFD700] text-[#003366]'
+                      : 'hover:bg-white/10'
+                  }`}
+                >
+                  Khóa học
+                </Link>
+                <Link
+                  href="/student"
+                  className={`px-3 py-1.5 rounded-lg whitespace-nowrap transition ${
+                    pathname === '/student'
+                      ? 'bg-[#FFD700] text-[#003366]'
+                      : 'hover:bg-white/10'
+                  }`}
+                >
+                  Bài tập &amp; Thi thử
+                </Link>
+                <Link
+                  href="/student/error-logs"
+                  className={`px-3 py-1.5 rounded-lg whitespace-nowrap transition ${
+                    pathname.startsWith('/student/error-logs')
+                      ? 'bg-[#FFD700] text-[#003366]'
+                      : 'hover:bg-white/10'
+                  }`}
+                >
+                  Kho lỗi sai (SM-2)
+                </Link>
+              </nav>
+            )}
+          </div>
+
+          <div className="flex items-center gap-2 shrink-0">
+            <div className="text-right hidden sm:block">
+              <div className="text-xs font-bold leading-tight">{user.fullName}</div>
+              <div className="text-[10px] uppercase tracking-wider text-[#FFD700] font-bold">
+                {roleLabel}
+              </div>
+            </div>
+            <button
+              type="button"
+              onClick={() => {
+                setPwdMsg(null);
+                setShowPwdModal(true);
+              }}
+              className="px-2.5 py-1.5 rounded-lg bg-white/10 hover:bg-white/20 text-xs font-bold whitespace-nowrap transition cursor-pointer"
+            >
+              Đổi mật khẩu
+            </button>
+            <button
+              type="button"
+              onClick={handleLogout}
+              className="px-2.5 py-1.5 rounded-lg bg-white/10 hover:bg-white/20 text-xs font-bold whitespace-nowrap transition cursor-pointer"
+            >
+              Đăng xuất
+            </button>
+          </div>
+        </div>
+      </header>
+
+      <div className="flex-1 flex min-w-0">
+        {/* Collapsible Left Sidebar for Admin/TA */}
+        {isStaff && (
+          <aside
+            className={`${
+              mobileMenuOpen ? 'fixed inset-y-14 left-0 z-30 block' : 'hidden lg:block'
+            } ${
+              sidebarCollapsed ? 'lg:w-14' : 'lg:w-60'
+            } w-60 bg-white border-r border-slate-200 shrink-0 transition-all duration-200 overflow-y-auto`}
+          >
+            <div className="p-3 space-y-5">
+              {STAFF_GROUPS.map((group) => {
+                const visibleItems = group.items.filter(
+                  (item) => !item.adminOnly || user.role === 'admin',
+                );
+                if (!visibleItems.length) return null;
+
+                return (
+                  <div key={group.title} className="space-y-1">
+                    {!sidebarCollapsed && (
+                      <div className="px-2.5 text-[10px] font-black uppercase tracking-wider text-slate-400">
+                        {group.title}
+                      </div>
+                    )}
+                    {visibleItems.map((item) => {
+                      const active = pathname.startsWith(item.href);
+                      return (
+                        <Link
+                          key={item.href}
+                          href={item.href}
+                          onClick={() => setMobileMenuOpen(false)}
+                          title={item.label}
+                          className={`flex items-center gap-2 px-2.5 py-2 rounded-lg text-xs font-semibold transition ${
+                            active
+                              ? 'bg-[#003366] text-[#FFD700] font-bold'
+                              : 'text-slate-700 hover:bg-slate-100'
+                          }`}
+                        >
+                          <span className="w-2 h-2 rounded-full bg-current shrink-0 opacity-75" />
+                          {!sidebarCollapsed && <span className="truncate">{item.label}</span>}
+                        </Link>
+                      );
+                    })}
+                  </div>
+                );
+              })}
+            </div>
+          </aside>
+        )}
+
+        <main className="flex-1 min-w-0 max-w-7xl mx-auto w-full px-4 py-6">{children}</main>
+      </div>
+
+      {showPwdModal && (
+        <div className="fixed inset-0 z-50 bg-black/50 flex items-center justify-center p-4 text-slate-900">
+          <div className="bg-white rounded-2xl shadow-2xl max-w-md w-full overflow-hidden border border-slate-200">
+            <div className="px-5 py-3.5 bg-[#003366] text-white border-b-4 border-[#FFD700] flex items-center justify-between">
+              <h2 className="font-bold text-sm">Đổi mật khẩu tài khoản</h2>
+              <button
+                type="button"
+                onClick={() => setShowPwdModal(false)}
+                className="text-xs font-bold px-2 py-1 rounded bg-white/15 hover:bg-white/25 cursor-pointer"
+              >
+                Đóng
+              </button>
+            </div>
+            <form onSubmit={handleChangePassword} className="p-5 space-y-3">
+              {pwdMsg && (
+                <div
+                  className={`p-2.5 rounded-lg text-xs font-semibold ${
+                    pwdMsg.type === 'ok'
+                      ? 'bg-emerald-50 border border-emerald-200 text-emerald-800'
+                      : 'bg-red-50 border border-red-200 text-red-700'
+                  }`}
+                >
+                  {pwdMsg.text}
+                </div>
+              )}
+              <div>
+                <label className="block text-xs font-bold text-slate-700 mb-1">Mật khẩu hiện tại</label>
+                <input
+                  type="password"
+                  required
+                  value={currentPassword}
+                  onChange={(e) => setCurrentPassword(e.target.value)}
+                  className="w-full px-3 py-2 border border-slate-300 rounded-lg text-sm"
+                />
+              </div>
+              <div>
+                <label className="block text-xs font-bold text-slate-700 mb-1">Mật khẩu mới (≥ 6 ký tự)</label>
+                <input
+                  type="password"
+                  required
+                  minLength={6}
+                  value={newPassword}
+                  onChange={(e) => setNewPassword(e.target.value)}
+                  className="w-full px-3 py-2 border border-slate-300 rounded-lg text-sm"
+                />
+              </div>
+              <div>
+                <label className="block text-xs font-bold text-slate-700 mb-1">Xác nhận mật khẩu mới</label>
+                <input
+                  type="password"
+                  required
+                  minLength={6}
+                  value={confirmPassword}
+                  onChange={(e) => setConfirmPassword(e.target.value)}
+                  className="w-full px-3 py-2 border border-slate-300 rounded-lg text-sm"
+                />
+              </div>
+              <button
+                type="submit"
+                disabled={savingPwd}
+                className="w-full py-2.5 rounded-lg bg-[#003366] hover:bg-[#004488] text-white font-bold text-sm cursor-pointer disabled:opacity-50"
+              >
+                {savingPwd ? 'Đang cập nhật...' : 'Lưu mật khẩu mới'}
+              </button>
+            </form>
+          </div>
+        </div>
+      )}
+    </div>
+  );
+}
