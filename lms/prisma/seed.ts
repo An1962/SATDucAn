@@ -27,9 +27,9 @@ const DEMO_ACCOUNTS = [
     password: 'Student@123',
     fullName: 'Trần Bảo An (Học sinh)',
     role: 'student',
-    phone: '0901000003',
-    parentPhone: '0912345678',
-    parentEmail: 'phuhuynh.baoan@gmail.com',
+    phone: '0900000003',
+    parentPhone: '0900000099',
+    parentEmail: 'parent.sample@example.com',
   },
 ];
 
@@ -339,6 +339,186 @@ async function main() {
         maxAttempts: 3,
         answerPolicy: 'immediate',
         createdBy: createdUsers.ta.id,
+      },
+    });
+  }
+
+  // Phase 4A sample manual_task items (Dịch Buổi 1 & Vocabulary Buổi 1)
+  for (const manualTitle of ['Dịch Buổi 1', 'Vocabulary Buổi 1']) {
+    const exists = await prisma.assignment.findFirst({
+      where: { classId: sampleClass.id, title: manualTitle },
+    });
+    if (!exists) {
+      await prisma.assignment.create({
+        data: {
+          classId: sampleClass.id,
+          examId: null,
+          title: manualTitle,
+          taskType: 'manual_task',
+          autoFullScoreOnSubmit: true,
+          instructions: `Hoàn thành ${manualTitle} (nộp bài tự động ghi nhận 10/10).`,
+          dueAt: new Date(Date.now() + 7 * 24 * 60 * 60 * 1000),
+          maxAttempts: 1,
+          answerPolicy: 'immediate',
+          createdBy: createdUsers.ta.id,
+        },
+      });
+    }
+  }
+
+  // Phase 4B: Zero-Day Diagnostic Assignment (for /diagnostic funnel)
+  let diagAssignment = await prisma.assignment.findFirst({
+    where: { title: 'Zero-Day Diagnostic — Đánh giá đầu vào SAT' },
+  });
+  if (!diagAssignment) {
+    diagAssignment = await prisma.assignment.create({
+      data: {
+        classId: sampleClass.id,
+        examId: sampleExam.id,
+        title: 'Zero-Day Diagnostic — Đánh giá đầu vào SAT',
+        taskType: 'webtest',
+        instructions: 'Bài kiểm tra năng lực đầu vào dành cho học viên mới.',
+        maxAttempts: 5,
+        answerPolicy: 'immediate',
+        createdBy: createdUsers.admin.id,
+      },
+    });
+  }
+
+  // Phase 4B: 2 Fictional Instructor Profiles
+  let inst1 = await prisma.instructorProfile.findFirst({
+    where: { fullName: 'ThS. Nguyễn Minh Khôi' },
+  });
+  if (!inst1) {
+    inst1 = await prisma.instructorProfile.create({
+      data: {
+        fullName: 'ThS. Nguyễn Minh Khôi',
+        roleBadge: '1600/1600 SAT · Lead Math',
+        shortBio: 'Thủ khoa Digital SAT 1600/1600, tác giả bộ đề chuyên sâu SAT Math.',
+      },
+    });
+  }
+  let inst2 = await prisma.instructorProfile.findFirst({
+    where: { fullName: 'Cô Lê Hoàng Anh' },
+  });
+  if (!inst2) {
+    inst2 = await prisma.instructorProfile.create({
+      data: {
+        fullName: 'Cô Lê Hoàng Anh',
+        roleBadge: '1580 SAT · 8.5 IELTS',
+        shortBio: 'Chuyên gia giảng dạy Reading & Writing với hơn 5 năm luyện thi SAT.',
+      },
+    });
+  }
+
+  // Phase 4B: Full 5-Tab Course
+  const existingCourse = await prisma.course.findUnique({
+    where: { slug: 'sat-mastery-1500' },
+  });
+  if (!existingCourse) {
+    const manualHw = await prisma.assignment.findFirst({
+      where: { classId: sampleClass.id, title: 'Dịch Buổi 1' },
+    });
+    const course = await prisma.course.create({
+      data: {
+        title: 'SAT Mastery 1500+ — Lộ Trình Toàn Diện',
+        slug: 'sat-mastery-1500',
+        description: 'Khóa học chuẩn cấu trúc 5 phân khu: Diagnostic, Lộ trình, Kiểm tra định kỳ, Chuyên đề và BTVN.',
+        isFree: true,
+        status: 'published',
+        instructors: {
+          create: [
+            { instructorId: inst1.id, orderIndex: 0 },
+            { instructorId: inst2.id, orderIndex: 1 },
+          ],
+        },
+        activationCodes: {
+          create: {
+            code: 'SAT-DEMO-2027',
+            maxUses: 100,
+          },
+        },
+        sections: {
+          create: [
+            {
+              title: 'Kiểm tra đầu vào (Zero-Day)',
+              categoryTab: 'diagnostic',
+              orderIndex: 0,
+              lessons: {
+                create: {
+                  title: 'Bài Test Chẩn đoán Năng lực SAT',
+                  lessonType: 'webtest_exam',
+                  assignmentId: diagAssignment.id,
+                },
+              },
+            },
+            {
+              title: 'Lộ trình & Tài liệu nền tảng',
+              categoryTab: 'roadmap_docs',
+              orderIndex: 1,
+              lessons: {
+                create: [
+                  {
+                    title: 'Video định hướng phương pháp học SAT 1500+',
+                    lessonType: 'video_embed',
+                    contentUrl: 'https://www.youtube.com/embed/dQw4w9WgXcQ',
+                  },
+                  {
+                    title: 'Sổ tay công thức SAT Math (PDF có Watermark)',
+                    lessonType: 'document_pdf',
+                    contentUrl: 'sat-math-handbook-v1.pdf',
+                  },
+                ],
+              },
+            },
+            {
+              title: 'Đề kiểm tra định kỳ hàng tháng',
+              categoryTab: 'periodic_tests',
+              orderIndex: 2,
+              lessons: {
+                create: {
+                  title: 'Đề Thi Thử Định Kỳ Tháng 1',
+                  lessonType: 'webtest_exam',
+                  assignmentId: diagAssignment.id,
+                },
+              },
+            },
+            {
+              title: 'Luyện tập theo chuyên đề',
+              categoryTab: 'topical_practice',
+              orderIndex: 3,
+              lessons: {
+                create: {
+                  title: 'Chuyên đề Linear & Quadratic Equations',
+                  lessonType: 'webtest_exam',
+                  assignmentId: diagAssignment.id,
+                },
+              },
+            },
+            {
+              title: 'BTVN Dịch & Vocabulary',
+              categoryTab: 'homework_manual',
+              orderIndex: 4,
+              lessons: {
+                create: {
+                  title: 'Nộp bài Dịch Buổi 1 (Tự động 10đ)',
+                  lessonType: 'manual_submission',
+                  assignmentId: manualHw?.id || null,
+                },
+              },
+            },
+          ],
+        },
+      },
+    });
+
+    await prisma.enrollment.upsert({
+      where: { userId_courseId: { userId: createdUsers.student.id, courseId: course.id } },
+      update: {},
+      create: {
+        userId: createdUsers.student.id,
+        courseId: course.id,
+        source: 'admin_created',
       },
     });
   }

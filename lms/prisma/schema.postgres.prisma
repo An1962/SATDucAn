@@ -13,6 +13,9 @@ model User {
   passwordHash String   @map("password_hash")
   fullName     String   @map("full_name")
   role         String   @default("student") // admin | ta | student
+  source       String   @default("admin_created") // admin_created | self_registered | imported
+  targetScore  Int?     @map("target_score")
+  leadNote     String?  @map("lead_note")
   phone        String?
   parentPhone  String?  @map("parent_phone")
   parentEmail  String?  @map("parent_email")
@@ -26,6 +29,8 @@ model User {
   errorLogs         ErrorLog[]
   attendanceRecords AttendanceRecord[]
   parentReports     ParentReport[]
+  enrollments       Enrollment[]
+  sessions          UserSession[]
 
   @@map("users")
 }
@@ -115,18 +120,19 @@ model Question {
 }
 
 model Assignment {
-  id           String    @id @default(cuid())
-  examId       String?   @map("exam_id")
-  classId      String    @map("class_id")
-  title        String
-  taskType     String    @default("webtest") @map("task_type") // webtest | manual_task
-  instructions String?
-  openAt       DateTime  @default(now()) @map("open_at")
-  dueAt        DateTime? @map("due_at")
-  maxAttempts  Int       @default(3) @map("max_attempts")
-  answerPolicy String    @default("immediate") @map("answer_policy") // immediate | after_deadline | never
-  createdBy    String    @map("created_by")
-  createdAt    DateTime  @default(now()) @map("created_at")
+  id                    String    @id @default(cuid())
+  examId                String?   @map("exam_id")
+  classId               String    @map("class_id")
+  title                 String
+  taskType              String    @default("webtest") @map("task_type") // webtest | manual_task
+  autoFullScoreOnSubmit Boolean   @default(true) @map("auto_full_score_on_submit")
+  instructions          String?
+  openAt                DateTime  @default(now()) @map("open_at")
+  dueAt                 DateTime? @map("due_at")
+  maxAttempts           Int       @default(3) @map("max_attempts")
+  answerPolicy          String    @default("immediate") @map("answer_policy") // immediate | after_deadline | never
+  createdBy             String    @map("created_by")
+  createdAt             DateTime  @default(now()) @map("created_at")
 
   exam     Exam?     @relation(fields: [examId], references: [id], onDelete: SetNull)
   class    Class     @relation(fields: [classId], references: [id], onDelete: Cascade)
@@ -252,8 +258,163 @@ model ParentReport {
   expiresAt   DateTime? @map("expires_at")
   createdAt   DateTime  @default(now()) @map("created_at")
 
-  student User  @relation(fields: [studentId], references: [id], onDelete: Cascade)
-  class   Class @relation(fields: [classId], references: [id], onDelete: Cascade)
+  student   User       @relation(fields: [studentId], references: [id], onDelete: Cascade)
+  class     Class      @relation(fields: [classId], references: [id], onDelete: Cascade)
+  emailLogs EmailLog[]
 
   @@map("parent_reports")
+}
+
+model EmailLog {
+  id             String   @id @default(cuid())
+  reportId       String   @map("report_id")
+  recipientEmail String   @map("recipient_email")
+  subject        String
+  status         String   @default("dry_run") // sent | failed | dry_run
+  errorMessage   String?  @map("error_message")
+  sentAt         DateTime @default(now()) @map("sent_at")
+
+  report ParentReport @relation(fields: [reportId], references: [id], onDelete: Cascade)
+
+  @@map("email_logs")
+}
+
+model SystemSetting {
+  key       String   @id
+  value     String
+  updatedAt DateTime @updatedAt @map("updated_at")
+
+  @@map("system_settings")
+}
+
+model UserSession {
+  id           String    @id @default(cuid())
+  userId       String    @map("user_id")
+  tokenId      String    @unique @map("token_id")
+  deviceInfo   String    @default("") @map("device_info")
+  ipAddress    String?   @map("ip_address")
+  revokedAt    DateTime? @map("revoked_at")
+  lastActiveAt DateTime  @default(now()) @map("last_active_at")
+  createdAt    DateTime  @default(now()) @map("created_at")
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@map("user_sessions")
+}
+
+model Topic {
+  id         String   @id @default(cuid())
+  name       String
+  slug       String   @unique
+  orderIndex Int      @default(0) @map("order_index")
+  courses    Course[]
+
+  @@map("topics")
+}
+
+model Course {
+  id          String   @id @default(cuid())
+  topicId     String?  @map("topic_id")
+  title       String
+  slug        String   @unique
+  description String   @default("")
+  isFree      Boolean  @default(false) @map("is_free")
+  priceVnd    Int      @default(0) @map("price_vnd")
+  status      String   @default("published") // draft | published | archived
+  createdAt   DateTime @default(now()) @map("created_at")
+
+  topic           Topic?             @relation(fields: [topicId], references: [id], onDelete: SetNull)
+  sections        CourseSection[]
+  enrollments     Enrollment[]
+  activationCodes ActivationCode[]
+  instructors     CourseInstructor[]
+
+  @@map("courses")
+}
+
+model CourseSection {
+  id          String @id @default(cuid())
+  courseId    String @map("course_id")
+  title       String
+  categoryTab String @default("roadmap_docs") @map("category_tab") // diagnostic | roadmap_docs | periodic_tests | topical_practice | homework_manual
+  status      String @default("active") // active | hidden | archived
+  orderIndex  Int    @default(0) @map("order_index")
+
+  course  Course   @relation(fields: [courseId], references: [id], onDelete: Cascade)
+  lessons Lesson[]
+
+  @@map("course_sections")
+}
+
+model Lesson {
+  id           String  @id @default(cuid())
+  sectionId    String  @map("section_id")
+  title        String
+  lessonType   String  @default("document_pdf") @map("lesson_type") // video_embed | document_pdf | webtest_exam | manual_submission
+  contentUrl   String? @map("content_url")
+  examId       String? @map("exam_id")
+  assignmentId String? @map("assignment_id")
+  orderIndex   Int     @default(0) @map("order_index")
+  status       String  @default("active") // active | hidden | archived
+
+  section CourseSection @relation(fields: [sectionId], references: [id], onDelete: Cascade)
+
+  @@map("lessons")
+}
+
+model Enrollment {
+  id        String    @id @default(cuid())
+  userId    String    @map("user_id")
+  courseId  String    @map("course_id")
+  source    String    @default("admin_created") // self_registered | admin_created | activation_code
+  expiresAt DateTime? @map("expires_at")
+  createdAt DateTime  @default(now()) @map("created_at")
+
+  user   User   @relation(fields: [userId], references: [id], onDelete: Cascade)
+  course Course @relation(fields: [courseId], references: [id], onDelete: Cascade)
+
+  @@unique([userId, courseId])
+  @@map("enrollments")
+}
+
+model ActivationCode {
+  id        String    @id @default(cuid())
+  courseId  String    @map("course_id")
+  code      String    @unique
+  maxUses   Int       @default(1) @map("max_uses")
+  usedCount Int       @default(0) @map("used_count")
+  expiresAt DateTime? @map("expires_at")
+  createdAt DateTime  @default(now()) @map("created_at")
+
+  course Course @relation(fields: [courseId], references: [id], onDelete: Cascade)
+
+  @@map("activation_codes")
+}
+
+model InstructorProfile {
+  id         String   @id @default(cuid())
+  fullName   String   @map("full_name")
+  roleBadge  String   @default("Giảng viên 1600 SAT") @map("role_badge")
+  shortBio   String   @default("") @map("short_bio")
+  bioHtml    String   @default("") @map("bio_html")
+  avatarUrl  String?  @map("avatar_url")
+  isArchived Boolean  @default(false) @map("is_archived")
+  createdAt  DateTime @default(now()) @map("created_at")
+
+  courses CourseInstructor[]
+
+  @@map("instructor_profiles")
+}
+
+model CourseInstructor {
+  id           String @id @default(cuid())
+  courseId     String @map("course_id")
+  instructorId String @map("instructor_id")
+  orderIndex   Int    @default(0) @map("order_index")
+
+  course     Course            @relation(fields: [courseId], references: [id], onDelete: Cascade)
+  instructor InstructorProfile @relation(fields: [instructorId], references: [id], onDelete: Cascade)
+
+  @@unique([courseId, instructorId])
+  @@map("course_instructors")
 }

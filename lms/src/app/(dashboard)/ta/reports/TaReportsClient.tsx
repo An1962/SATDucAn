@@ -2,6 +2,7 @@
 
 import Link from 'next/link';
 import { useEffect, useState } from 'react';
+import { EmailReportActions } from '@/components/reports/EmailReportActions';
 
 interface ClassItem {
   id: string;
@@ -142,12 +143,21 @@ export function TaReportsClient() {
           className="w-full px-3 py-2 border border-slate-300 rounded-lg text-sm"
         />
 
-        <button
-          disabled={!studentId}
-          className="px-5 py-2.5 rounded-lg bg-[#003366] hover:bg-[#004488] text-white font-bold text-sm disabled:opacity-50 cursor-pointer"
-        >
-          Tổng hợp & Xuất link báo cáo
-        </button>
+        <div className="flex flex-wrap items-center justify-between gap-4">
+          <button
+            disabled={!studentId}
+            className="px-5 py-2.5 rounded-lg bg-[#003366] hover:bg-[#004488] text-white font-bold text-sm disabled:opacity-50 cursor-pointer"
+          >
+            Tổng hợp &amp; Xuất link báo cáo
+          </button>
+
+          <EmailReportActions
+            classId={classId}
+            studentId={studentId}
+            periodLabel={periodLabel}
+            taComment={taComment}
+          />
+        </div>
       </form>
 
       <div className="bg-white p-5 rounded-xl border border-slate-200 shadow-sm space-y-3">

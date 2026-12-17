@@ -1,5 +1,6 @@
 'use client';
 
+import Link from 'next/link';
 import { useEffect, useState } from 'react';
 
 interface Member {
@@ -354,11 +355,19 @@ export function AdminClassesClient() {
         <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
           {classes.map((cls) => (
             <div key={cls.id} className="p-4 rounded-lg border border-slate-200 bg-slate-50">
-              <div className="flex items-center justify-between">
+              <div className="flex items-center justify-between gap-2">
                 <h3 className="font-bold text-[#003366]">{cls.name}</h3>
-                <span className="text-xs font-bold px-2 py-0.5 rounded bg-blue-100 text-blue-800">
-                  {cls.courseLevel}
-                </span>
+                <div className="flex items-center gap-2">
+                  <Link
+                    href={`/ta/gradebook/${cls.id}`}
+                    className="text-xs font-bold px-2.5 py-1 rounded bg-[#003366] text-[#FFD700] hover:bg-[#004488]"
+                  >
+                    Bảng điểm (Ma trận)
+                  </Link>
+                  <span className="text-xs font-bold px-2 py-0.5 rounded bg-blue-100 text-blue-800">
+                    {cls.courseLevel}
+                  </span>
+                </div>
               </div>
               {cls.scheduleText && <p className="text-xs text-slate-500 mt-1">{cls.scheduleText}</p>}
               <div className="mt-3 space-y-1">

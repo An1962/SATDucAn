@@ -70,6 +70,16 @@ export function Navbar({ user }: { user: SessionUser }) {
                   Điểm danh
                 </Link>
                 <Link
+                  href="/ta/gradebook"
+                  className={`px-3 py-1.5 rounded-lg transition ${
+                    pathname.startsWith('/ta/gradebook')
+                      ? 'bg-[#FFD700] text-[#003366]'
+                      : 'hover:bg-white/10'
+                  }`}
+                >
+                  Bảng điểm (Ma trận)
+                </Link>
+                <Link
                   href="/ta/reports"
                   className={`px-3 py-1.5 rounded-lg transition ${
                     pathname.startsWith('/ta/reports')
@@ -79,17 +89,59 @@ export function Navbar({ user }: { user: SessionUser }) {
                 >
                   Báo cáo PH
                 </Link>
+                <Link
+                  href="/admin/courses"
+                  className={`px-3 py-1.5 rounded-lg transition ${
+                    pathname.startsWith('/admin/courses')
+                      ? 'bg-[#FFD700] text-[#003366]'
+                      : 'hover:bg-white/10'
+                  }`}
+                >
+                  Khóa học
+                </Link>
                 {user.role === 'admin' && (
-                  <Link
-                    href="/admin/analytics"
-                    className={`px-3 py-1.5 rounded-lg transition ${
-                      pathname.startsWith('/admin/analytics')
-                        ? 'bg-[#FFD700] text-[#003366]'
-                        : 'hover:bg-white/10'
-                    }`}
-                  >
-                    Thống kê
-                  </Link>
+                  <>
+                    <Link
+                      href="/admin/instructors"
+                      className={`px-3 py-1.5 rounded-lg transition ${
+                        pathname.startsWith('/admin/instructors')
+                          ? 'bg-[#FFD700] text-[#003366]'
+                          : 'hover:bg-white/10'
+                      }`}
+                    >
+                      Giảng viên
+                    </Link>
+                    <Link
+                      href="/admin/leads"
+                      className={`px-3 py-1.5 rounded-lg transition ${
+                        pathname.startsWith('/admin/leads')
+                          ? 'bg-[#FFD700] text-[#003366]'
+                          : 'hover:bg-white/10'
+                      }`}
+                    >
+                      Leads
+                    </Link>
+                    <Link
+                      href="/admin/students/import"
+                      className={`px-3 py-1.5 rounded-lg transition ${
+                        pathname.startsWith('/admin/students/import')
+                          ? 'bg-[#FFD700] text-[#003366]'
+                          : 'hover:bg-white/10'
+                      }`}
+                    >
+                      Import HV
+                    </Link>
+                    <Link
+                      href="/admin/analytics"
+                      className={`px-3 py-1.5 rounded-lg transition ${
+                        pathname.startsWith('/admin/analytics')
+                          ? 'bg-[#FFD700] text-[#003366]'
+                          : 'hover:bg-white/10'
+                      }`}
+                    >
+                      Thống kê
+                    </Link>
+                  </>
                 )}
               </>
             ) : (
@@ -103,6 +155,16 @@ export function Navbar({ user }: { user: SessionUser }) {
                   }`}
                 >
                   Bài tập & Thi thử
+                </Link>
+                <Link
+                  href="/student/courses"
+                  className={`px-3 py-1.5 rounded-lg transition ${
+                    pathname.startsWith('/student/courses')
+                      ? 'bg-[#FFD700] text-[#003366]'
+                      : 'hover:bg-white/10'
+                  }`}
+                >
+                  Khóa học
                 </Link>
                 <Link
                   href="/student/error-logs"
