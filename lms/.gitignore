@@ -9,3 +9,5 @@ prisma/dev.db-journal
 uploads/
 test-results/
 playwright-report/
+.vercel
+.env*

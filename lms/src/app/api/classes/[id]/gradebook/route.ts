@@ -140,7 +140,7 @@ export async function POST(
     const manualUpdates = Array.isArray(body?.manualUpdates) ? body.manualUpdates : [];
 
     await prisma.$transaction(async (tx) => {
-      // 1. Save or create study session & attendance records
+      // 1. Save or create study session & batch attendance records (2 queries instead of N)
       if (attendanceEntries.length > 0) {
         if (!sessionId || sessionId === 'new') {
           const createdSession = await tx.studySession.create({
@@ -152,26 +152,41 @@ export async function POST(
             },
           });
           sessionId = createdSession.id;
-        }
-
-        for (const entry of attendanceEntries) {
-          const studentId = String(entry.studentId);
-          const status = ['present', 'late', 'absent_excused', 'absent_unexcused'].includes(
-            String(entry.status),
-          )
-            ? String(entry.status)
-            : 'present';
-          const note = entry.note ? String(entry.note) : null;
-
-          await tx.attendanceRecord.upsert({
-            where: { sessionId_studentId: { sessionId, studentId } },
-            update: { status, note },
-            create: { sessionId, studentId, status, note },
+        } else {
+          await tx.attendanceRecord.deleteMany({
+            where: {
+              sessionId,
+              studentId: { in: attendanceEntries.map((e: { studentId: string }) => String(e.studentId)) },
+            },
           });
         }
+
+        await tx.attendanceRecord.createMany({
+          data: attendanceEntries.map((entry: { studentId: string; status?: string; note?: string }) => ({
+            sessionId: sessionId!,
+            studentId: String(entry.studentId),
+            status: ['present', 'late', 'absent_excused', 'absent_unexcused'].includes(
+              String(entry.status),
+            )
+              ? String(entry.status)
+              : 'present',
+            note: entry.note ? String(entry.note) : null,
+          })),
+        });
       }
 
-      // 2. Batch upsert manual_task grades & feedback
+      // 2. Batch manual_task grades & feedback (parallel updates + single createMany)
+      const toUpdate: Array<{ attemptId: string; manualScore: number | null; taFeedback: string | null }> = [];
+      const toCreate: Array<{
+        assignmentId: string;
+        studentId: string;
+        taskType: string;
+        status: string;
+        submittedAt: Date;
+        manualScore: number | null;
+        taFeedback: string | null;
+      }> = [];
+
       for (const upd of manualUpdates) {
         const studentId = String(upd.studentId);
         const assignmentId = String(upd.assignmentId);
@@ -183,27 +198,36 @@ export async function POST(
         const attemptId = upd.attemptId ? String(upd.attemptId) : null;
 
         if (attemptId) {
-          await tx.attempt.update({
-            where: { id: attemptId },
-            data: {
-              status: manualScore != null ? 'graded' : 'submitted',
-              manualScore,
-              taFeedback,
-            },
-          });
+          toUpdate.push({ attemptId, manualScore, taFeedback });
         } else if (manualScore != null || (taFeedback && taFeedback.trim())) {
-          await tx.attempt.create({
-            data: {
-              assignmentId,
-              studentId,
-              taskType: 'manual_task',
-              status: 'graded',
-              submittedAt: new Date(),
-              manualScore,
-              taFeedback,
-            },
+          toCreate.push({
+            assignmentId,
+            studentId,
+            taskType: 'manual_task',
+            status: 'graded',
+            submittedAt: new Date(),
+            manualScore,
+            taFeedback,
           });
         }
+      }
+
+      if (toUpdate.length > 0) {
+        await Promise.all(
+          toUpdate.map((u) =>
+            tx.attempt.update({
+              where: { id: u.attemptId },
+              data: {
+                status: u.manualScore != null ? 'graded' : 'submitted',
+                manualScore: u.manualScore,
+                taFeedback: u.taFeedback,
+              },
+            }),
+          ),
+        );
+      }
+      if (toCreate.length > 0) {
+        await tx.attempt.createMany({ data: toCreate });
       }
     });
 

@@ -260,41 +260,49 @@ export async function POST(
   const percent = totalRawGradable > 0 ? Math.round((totalRawCorrect / totalRawGradable) * 100) : null;
 
   await prisma.$transaction(async (tx) => {
-    for (const row of answerRows) {
-      await tx.attemptAnswer.upsert({
-        where: { attemptId_questionId: { attemptId: row.attemptId, questionId: row.questionId } },
-        update: { userAnswer: row.userAnswer, isCorrect: row.isCorrect, isMarked: row.isMarked },
-        create: {
+    if (answerRows.length > 0) {
+      await tx.attemptAnswer.deleteMany({
+        where: {
+          attemptId: attempt.id,
+          questionId: { in: answerRows.map((r) => r.questionId) },
+        },
+      });
+      await tx.attemptAnswer.createMany({
+        data: answerRows.map((row) => ({
           attemptId: row.attemptId,
           questionId: row.questionId,
           userAnswer: row.userAnswer,
           isCorrect: row.isCorrect,
           isMarked: row.isMarked,
           timeSpentSec: 0,
-        },
+        })),
       });
 
-      // Auto-collect incorrect questions into student's ErrorLog
-      if (row.status === 'incorrect') {
-        await tx.errorLog.upsert({
-          where: {
-            studentId_questionId: { studentId: attempt.studentId, questionId: row.questionId },
-          },
-          update: {
-            lastAttemptId: attempt.id,
-            userAnswer: row.userAnswer,
-            dueAt: new Date(),
-            resolved: false,
-          },
-          create: {
-            studentId: attempt.studentId,
-            questionId: row.questionId,
-            lastAttemptId: attempt.id,
-            userAnswer: row.userAnswer,
-            dueAt: new Date(),
-            resolved: false,
-          },
-        });
+      const incorrectRows = answerRows.filter((r) => r.status === 'incorrect');
+      if (incorrectRows.length > 0) {
+        await Promise.all(
+          incorrectRows.map((row) =>
+            tx.errorLog.upsert({
+              where: {
+                studentId_questionId: { studentId: attempt.studentId, questionId: row.questionId },
+              },
+              update: {
+                lastAttemptId: attempt.id,
+                userAnswer: row.userAnswer,
+                dueAt: new Date(),
+                resolved: false,
+              },
+              create: {
+                studentId: attempt.studentId,
+                questionId: row.questionId,
+                lastAttemptId: attempt.id,
+                userAnswer: row.userAnswer,
+                dueAt: new Date(),
+                resolved: false,
+              },
+            }),
+          ),
+        );
       }
     }
 

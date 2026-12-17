@@ -92,12 +92,14 @@ export async function POST(
   };
 
   await prisma.$transaction(async (tx) => {
-    for (const row of answerRows) {
-      await tx.attemptAnswer.upsert({
-        where: { attemptId_questionId: { attemptId: row.attemptId, questionId: row.questionId } },
-        update: { userAnswer: row.userAnswer, isCorrect: row.isCorrect, isMarked: row.isMarked },
-        create: row,
+    if (answerRows.length > 0) {
+      await tx.attemptAnswer.deleteMany({
+        where: {
+          attemptId: attempt.id,
+          questionId: { in: answerRows.map((r) => r.questionId) },
+        },
       });
+      await tx.attemptAnswer.createMany({ data: answerRows });
     }
     await tx.attempt.update({
       where: { id: attempt.id },

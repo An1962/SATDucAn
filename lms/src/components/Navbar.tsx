@@ -1,12 +1,47 @@
 'use client';
 
 import Link from 'next/link';
+import { useState } from 'react';
 import { usePathname, useRouter } from 'next/navigation';
 import type { SessionUser } from '@/lib/auth';
 
 export function Navbar({ user }: { user: SessionUser }) {
   const pathname = usePathname();
   const router = useRouter();
+  const [showPwdModal, setShowPwdModal] = useState(false);
+  const [currentPassword, setCurrentPassword] = useState('');
+  const [newPassword, setNewPassword] = useState('');
+  const [confirmPassword, setConfirmPassword] = useState('');
+  const [pwdMsg, setPwdMsg] = useState<{ type: 'ok' | 'err'; text: string } | null>(null);
+  const [savingPwd, setSavingPwd] = useState(false);
+
+  async function handleChangePassword(e: React.FormEvent) {
+    e.preventDefault();
+    setPwdMsg(null);
+    if (newPassword !== confirmPassword) {
+      setPwdMsg({ type: 'err', text: 'Mật khẩu xác nhận không khớp.' });
+      return;
+    }
+    setSavingPwd(true);
+    try {
+      const res = await fetch('/api/auth/change-password', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ currentPassword, newPassword }),
+      });
+      const data = await res.json();
+      if (res.ok) {
+        setPwdMsg({ type: 'ok', text: data.message || 'Đổi mật khẩu thành công!' });
+        setCurrentPassword('');
+        setNewPassword('');
+        setConfirmPassword('');
+      } else {
+        setPwdMsg({ type: 'err', text: data.error || 'Không thể đổi mật khẩu.' });
+      }
+    } finally {
+      setSavingPwd(false);
+    }
+  }
 
   async function handleLogout() {
     await fetch('/api/auth/logout', { method: 'POST' });
@@ -181,13 +216,23 @@ export function Navbar({ user }: { user: SessionUser }) {
           </nav>
         </div>
 
-        <div className="flex items-center gap-3">
+        <div className="flex items-center gap-2 sm:gap-3">
           <div className="text-right hidden sm:block">
             <div className="text-sm font-bold leading-tight">{user.fullName}</div>
             <div className="text-[11px] uppercase tracking-wider text-[#FFD700] font-bold">
               {roleLabel}
             </div>
           </div>
+          <button
+            type="button"
+            onClick={() => {
+              setPwdMsg(null);
+              setShowPwdModal(true);
+            }}
+            className="px-3 py-1.5 rounded-lg bg-white/10 hover:bg-white/20 text-xs font-bold transition cursor-pointer"
+          >
+            Đổi mật khẩu
+          </button>
           <button
             onClick={handleLogout}
             className="px-3 py-1.5 rounded-lg bg-white/10 hover:bg-white/20 text-xs font-bold transition cursor-pointer"
@@ -196,6 +241,75 @@ export function Navbar({ user }: { user: SessionUser }) {
           </button>
         </div>
       </div>
+
+      {showPwdModal && (
+        <div className="fixed inset-0 z-50 bg-black/50 flex items-center justify-center p-4 text-slate-900">
+          <div className="bg-white rounded-2xl shadow-2xl max-w-md w-full overflow-hidden border border-slate-200">
+            <div className="px-5 py-3.5 bg-[#003366] text-white border-b-4 border-[#FFD700] flex items-center justify-between">
+              <h2 className="font-bold text-sm">Đổi mật khẩu tài khoản</h2>
+              <button
+                type="button"
+                onClick={() => setShowPwdModal(false)}
+                className="text-xs font-bold px-2 py-1 rounded bg-white/15 hover:bg-white/25 cursor-pointer"
+              >
+                Đóng
+              </button>
+            </div>
+            <form onSubmit={handleChangePassword} className="p-5 space-y-3">
+              {pwdMsg && (
+                <div
+                  className={`p-2.5 rounded-lg text-xs font-semibold ${
+                    pwdMsg.type === 'ok'
+                      ? 'bg-emerald-50 border border-emerald-200 text-emerald-800'
+                      : 'bg-red-50 border border-red-200 text-red-700'
+                  }`}
+                >
+                  {pwdMsg.text}
+                </div>
+              )}
+              <div>
+                <label className="block text-xs font-bold text-slate-700 mb-1">Mật khẩu hiện tại</label>
+                <input
+                  type="password"
+                  required
+                  value={currentPassword}
+                  onChange={(e) => setCurrentPassword(e.target.value)}
+                  className="w-full px-3 py-2 border border-slate-300 rounded-lg text-sm"
+                />
+              </div>
+              <div>
+                <label className="block text-xs font-bold text-slate-700 mb-1">Mật khẩu mới (≥ 6 ký tự)</label>
+                <input
+                  type="password"
+                  required
+                  minLength={6}
+                  value={newPassword}
+                  onChange={(e) => setNewPassword(e.target.value)}
+                  className="w-full px-3 py-2 border border-slate-300 rounded-lg text-sm"
+                />
+              </div>
+              <div>
+                <label className="block text-xs font-bold text-slate-700 mb-1">Xác nhận mật khẩu mới</label>
+                <input
+                  type="password"
+                  required
+                  minLength={6}
+                  value={confirmPassword}
+                  onChange={(e) => setConfirmPassword(e.target.value)}
+                  className="w-full px-3 py-2 border border-slate-300 rounded-lg text-sm"
+                />
+              </div>
+              <button
+                type="submit"
+                disabled={savingPwd}
+                className="w-full py-2.5 rounded-lg bg-[#003366] hover:bg-[#004488] text-white font-bold text-sm cursor-pointer disabled:opacity-50"
+              >
+                {savingPwd ? 'Đang cập nhật...' : 'Lưu mật khẩu mới'}
+              </button>
+            </form>
+          </div>
+        </div>
+      )}
     </header>
   );
 }
