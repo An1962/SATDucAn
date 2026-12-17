@@ -38,7 +38,13 @@ export function ExamRunnerFrame({
 
       if (msg.type === 'SAT_LMS_READY') {
         iframeRef.current?.contentWindow?.postMessage(
-          { type: 'SAT_LMS_INIT', payload },
+          {
+            type: 'SAT_LMS_INIT',
+            payload: {
+              ...payload,
+              desmosApiKey: process.env.NEXT_PUBLIC_DESMOS_API_KEY || '',
+            },
+          },
           '*',
         );
       } else if (msg.type === 'SAT_LMS_PROGRESS' && msg.payload) {

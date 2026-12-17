@@ -2,6 +2,7 @@
 
 import { useEffect, useState } from 'react';
 import { useRouter } from 'next/navigation';
+import { MathContent } from '@/components/MathContent';
 
 interface ErrorLogItem {
   id: string;
@@ -187,11 +188,9 @@ export function ErrorLogsClient() {
             </button>
           </div>
 
-          <div
+          <MathContent
             className="prose prose-sm max-w-none p-4 rounded-lg bg-slate-50 border border-slate-200"
-            dangerouslySetInnerHTML={{
-              __html: activeFlash.question.stimulusHtml + '<hr/>' + activeFlash.question.stemHtml,
-            }}
+            html={activeFlash.question.stimulusHtml + '<hr/>' + activeFlash.question.stemHtml}
           />
 
           {!revealed ? (
@@ -207,9 +206,9 @@ export function ErrorLogsClient() {
                 <div className="font-bold text-emerald-800 mb-1">
                   Đáp án đúng: {activeFlash.question.correctAnswer} (Bạn từng chọn: {activeFlash.userAnswer || 'Bỏ trống'})
                 </div>
-                <div
+                <MathContent
                   className="text-slate-700"
-                  dangerouslySetInnerHTML={{ __html: activeFlash.question.explAnswerHtml }}
+                  html={activeFlash.question.explAnswerHtml}
                 />
               </div>
 
@@ -277,9 +276,9 @@ export function ErrorLogsClient() {
                 </button>
               </div>
 
-              <div
+              <MathContent
                 className="text-sm text-slate-800 line-clamp-3"
-                dangerouslySetInnerHTML={{ __html: item.question.stemHtml }}
+                html={item.question.stemHtml}
               />
 
               <div className="flex items-center gap-2 pt-1">
