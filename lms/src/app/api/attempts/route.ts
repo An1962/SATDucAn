@@ -28,7 +28,7 @@ export async function POST(req: NextRequest) {
           include: {
             modules: {
               include: {
-                questions: { orderBy: { orderIndex: 'asc' } },
+                questions: { where: { isArchived: false }, orderBy: { orderIndex: 'asc' } },
               },
               orderBy: { moduleIndex: 'asc' },
             },
