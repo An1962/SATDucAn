@@ -51,15 +51,18 @@ export async function POST(req: NextRequest) {
       }
     }
 
-    // Handle manual_task submission directly
+    // Handle manual_task submission directly (auto 10/10 if autoFullScoreOnSubmit is enabled)
     if (assignment.taskType === 'manual_task') {
       const note = String(body?.note || '').trim();
+      const autoFull = assignment.autoFullScoreOnSubmit;
       const attempt = await prisma.attempt.create({
         data: {
           assignmentId,
           studentId: auth.user.id,
           taskType: 'manual_task',
-          status: 'submitted',
+          status: autoFull ? 'graded' : 'submitted',
+          manualScore: autoFull ? 10 : null,
+          taFeedback: autoFull ? 'Tự động ghi nhận 10/10 khi nộp bài' : null,
           submittedAt: new Date(),
           stateJson: JSON.stringify({ note }),
         },

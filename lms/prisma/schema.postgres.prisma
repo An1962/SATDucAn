@@ -115,18 +115,19 @@ model Question {
 }
 
 model Assignment {
-  id           String    @id @default(cuid())
-  examId       String?   @map("exam_id")
-  classId      String    @map("class_id")
-  title        String
-  taskType     String    @default("webtest") @map("task_type") // webtest | manual_task
-  instructions String?
-  openAt       DateTime  @default(now()) @map("open_at")
-  dueAt        DateTime? @map("due_at")
-  maxAttempts  Int       @default(3) @map("max_attempts")
-  answerPolicy String    @default("immediate") @map("answer_policy") // immediate | after_deadline | never
-  createdBy    String    @map("created_by")
-  createdAt    DateTime  @default(now()) @map("created_at")
+  id                    String    @id @default(cuid())
+  examId                String?   @map("exam_id")
+  classId               String    @map("class_id")
+  title                 String
+  taskType              String    @default("webtest") @map("task_type") // webtest | manual_task
+  autoFullScoreOnSubmit Boolean   @default(true) @map("auto_full_score_on_submit")
+  instructions          String?
+  openAt                DateTime  @default(now()) @map("open_at")
+  dueAt                 DateTime? @map("due_at")
+  maxAttempts           Int       @default(3) @map("max_attempts")
+  answerPolicy          String    @default("immediate") @map("answer_policy") // immediate | after_deadline | never
+  createdBy             String    @map("created_by")
+  createdAt             DateTime  @default(now()) @map("created_at")
 
   exam     Exam?     @relation(fields: [examId], references: [id], onDelete: SetNull)
   class    Class     @relation(fields: [classId], references: [id], onDelete: Cascade)
@@ -252,8 +253,23 @@ model ParentReport {
   expiresAt   DateTime? @map("expires_at")
   createdAt   DateTime  @default(now()) @map("created_at")
 
-  student User  @relation(fields: [studentId], references: [id], onDelete: Cascade)
-  class   Class @relation(fields: [classId], references: [id], onDelete: Cascade)
+  student   User       @relation(fields: [studentId], references: [id], onDelete: Cascade)
+  class     Class      @relation(fields: [classId], references: [id], onDelete: Cascade)
+  emailLogs EmailLog[]
 
   @@map("parent_reports")
+}
+
+model EmailLog {
+  id             String   @id @default(cuid())
+  reportId       String   @map("report_id")
+  recipientEmail String   @map("recipient_email")
+  subject        String
+  status         String   @default("dry_run") // sent | failed | dry_run
+  errorMessage   String?  @map("error_message")
+  sentAt         DateTime @default(now()) @map("sent_at")
+
+  report ParentReport @relation(fields: [reportId], references: [id], onDelete: Cascade)
+
+  @@map("email_logs")
 }

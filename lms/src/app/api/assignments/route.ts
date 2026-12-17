@@ -69,6 +69,8 @@ export async function POST(req: NextRequest) {
     const classId = String(body?.classId || '').trim();
     const title = String(body?.title || '').trim();
     const taskType = body?.taskType === 'manual_task' ? 'manual_task' : 'webtest';
+    const autoFullScoreOnSubmit =
+      typeof body?.autoFullScoreOnSubmit === 'boolean' ? body.autoFullScoreOnSubmit : true;
     const examId = taskType === 'webtest' ? String(body?.examId || '').trim() : null;
     const instructions = body?.instructions ? String(body.instructions) : null;
     const dueAt = body?.dueAt ? new Date(body.dueAt) : null;
@@ -90,6 +92,7 @@ export async function POST(req: NextRequest) {
         examId,
         title,
         taskType,
+        autoFullScoreOnSubmit,
         instructions,
         dueAt,
         maxAttempts,

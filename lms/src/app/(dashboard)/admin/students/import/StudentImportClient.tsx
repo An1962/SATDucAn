@@ -1,0 +1,165 @@
+'use client';
+
+import { useState } from 'react';
+
+interface ImportResult {
+  summary: {
+    totalRows: number;
+    created: number;
+    updated: number;
+    errorCount: number;
+  };
+  errors: Array<{ row: number; email: string; message: string }>;
+  credentials: Array<{ email: string; fullName: string; tempPassword: string; classCode: string }>;
+  credentialsCsv: string;
+}
+
+const SAMPLE_CSV = `\uFEFFfull_name,email,phone,parent_phone,parent_email,class_code
+Nguyễn Hoàng Nam,nam.nguyen@student.vn,0902000111,0912000111,phuhuynh.nam@gmail.com,SAT Target 1500+ (K27-A1)
+Lê Thảo Vy,vy.le@student.vn,0902000222,0912000222,phuhuynh.vy@gmail.com,SAT Target 1500+ (K27-A1)
+`;
+
+export function StudentImportClient() {
+  const [result, setResult] = useState<ImportResult | null>(null);
+  const [statusMsg, setStatusMsg] = useState('');
+  const [uploading, setUploading] = useState(false);
+
+  function downloadBlob(content: string, filename: string) {
+    const blob = new Blob([content], { type: 'text/csv;charset=utf-8;' });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = filename;
+    a.click();
+    URL.revokeObjectURL(url);
+  }
+
+  async function handleFileUpload(e: React.ChangeEvent<HTMLInputElement>) {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    setUploading(true);
+    setStatusMsg('Đang xử lý file danh sách học viên...');
+    try {
+      const formData = new FormData();
+      formData.append('file', file);
+      const res = await fetch('/api/admin/students/import', {
+        method: 'POST',
+        body: formData,
+      });
+      const data = await res.json();
+      if (res.ok) {
+        setResult(data);
+        setStatusMsg('Import hoàn tất!');
+      } else {
+        setStatusMsg(data.error || 'Lỗi import.');
+      }
+    } finally {
+      setUploading(false);
+      e.target.value = '';
+    }
+  }
+
+  return (
+    <div className="space-y-6">
+      <div className="flex flex-wrap items-center justify-between gap-4">
+        <div>
+          <h1 className="text-2xl font-black text-slate-900">Import Học viên Hàng loạt (Excel / CSV)</h1>
+          <p className="text-sm text-slate-500">
+            Tự động tạo tài khoản, gán lớp và sinh mật khẩu tạm cho học viên mới.
+          </p>
+        </div>
+        <button
+          type="button"
+          onClick={() => downloadBlob(SAMPLE_CSV, 'mau_import_hoc_vien.csv')}
+          className="px-4 py-2 rounded-lg bg-white border border-slate-300 hover:bg-slate-100 text-sm font-bold text-slate-800 cursor-pointer"
+        >
+          Tải file mẫu (.csv)
+        </button>
+      </div>
+
+      {statusMsg && (
+        <div className="px-4 py-2 rounded-lg bg-blue-50 border border-blue-200 text-blue-800 text-sm font-semibold">
+          {statusMsg}
+        </div>
+      )}
+
+      <div className="bg-white p-6 rounded-xl border border-slate-200 shadow-sm space-y-4">
+        <div className="text-sm text-slate-700">
+          Cột hỗ trợ: <code>full_name</code>, <code>email</code>, <code>phone</code>,{' '}
+          <code>parent_phone</code>, <code>parent_email</code>, <code>class_code</code>.
+        </div>
+        <input
+          type="file"
+          accept=".csv,.xlsx,.xls"
+          disabled={uploading}
+          onChange={handleFileUpload}
+          className="block w-full text-sm text-slate-600 file:mr-4 file:py-2.5 file:px-4 file:rounded-lg file:border-0 file:text-sm file:font-bold file:bg-[#003366] file:text-white hover:file:bg-[#004488] cursor-pointer"
+        />
+      </div>
+
+      {result && (
+        <div className="bg-white p-6 rounded-xl border border-slate-200 shadow-sm space-y-4">
+          <div className="flex flex-wrap items-center justify-between gap-4">
+            <div className="flex items-center gap-4 text-sm">
+              <span className="px-3 py-1 rounded bg-emerald-50 text-emerald-800 font-bold">
+                Tạo mới: {result.summary.created}
+              </span>
+              <span className="px-3 py-1 rounded bg-blue-50 text-blue-800 font-bold">
+                Cập nhật / Gán lớp: {result.summary.updated}
+              </span>
+              <span className="px-3 py-1 rounded bg-red-50 text-red-700 font-bold">
+                Lỗi: {result.summary.errorCount}
+              </span>
+            </div>
+
+            {result.credentials.length > 0 && (
+              <button
+                type="button"
+                onClick={() => downloadBlob(result.credentialsCsv, 'tai_khoan_hoc_vien_moi.csv')}
+                className="px-4 py-2 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white font-bold text-sm cursor-pointer"
+              >
+                Tải CSV Email + Mật khẩu tạm ({result.credentials.length})
+              </button>
+            )}
+          </div>
+
+          {result.errors.length > 0 && (
+            <div className="p-3 rounded-lg bg-red-50 border border-red-200 text-xs text-red-700 space-y-1">
+              <div className="font-bold">Chi tiết dòng lỗi:</div>
+              {result.errors.map((err, i) => (
+                <div key={i}>
+                  Dòng {err.row} ({err.email || 'trống'}): {err.message}
+                </div>
+              ))}
+            </div>
+          )}
+
+          {result.credentials.length > 0 && (
+            <div className="overflow-x-auto">
+              <table className="w-full text-xs text-left border border-slate-200">
+                <thead className="bg-slate-100 text-slate-700">
+                  <tr>
+                    <th className="p-2.5">Họ tên</th>
+                    <th className="p-2.5">Email</th>
+                    <th className="p-2.5">Mật khẩu tạm</th>
+                    <th className="p-2.5">Lớp</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {result.credentials.map((c) => (
+                    <tr key={c.email} className="border-t border-slate-200">
+                      <td className="p-2.5 font-semibold">{c.fullName}</td>
+                      <td className="p-2.5 font-mono">{c.email}</td>
+                      <td className="p-2.5 font-mono font-bold text-[#003366]">{c.tempPassword}</td>
+                      <td className="p-2.5">{c.classCode || '—'}</td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          )}
+        </div>
+      )}
+    </div>
+  );
+}

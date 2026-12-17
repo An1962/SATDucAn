@@ -343,6 +343,29 @@ async function main() {
     });
   }
 
+  // Phase 4A sample manual_task items (Dịch Buổi 1 & Vocabulary Buổi 1)
+  for (const manualTitle of ['Dịch Buổi 1', 'Vocabulary Buổi 1']) {
+    const exists = await prisma.assignment.findFirst({
+      where: { classId: sampleClass.id, title: manualTitle },
+    });
+    if (!exists) {
+      await prisma.assignment.create({
+        data: {
+          classId: sampleClass.id,
+          examId: null,
+          title: manualTitle,
+          taskType: 'manual_task',
+          autoFullScoreOnSubmit: true,
+          instructions: `Hoàn thành ${manualTitle} (nộp bài tự động ghi nhận 10/10).`,
+          dueAt: new Date(Date.now() + 7 * 24 * 60 * 60 * 1000),
+          maxAttempts: 1,
+          answerPolicy: 'immediate',
+          createdBy: createdUsers.ta.id,
+        },
+      });
+    }
+  }
+
   console.log('\n--- TÀI KHOẢN TEST MẪU ---');
   for (const acc of DEMO_ACCOUNTS) {
     console.log(`[${acc.role.toUpperCase()}] Email: ${acc.email} | Password: ${acc.password}`);
