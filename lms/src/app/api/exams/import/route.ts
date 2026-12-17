@@ -229,6 +229,10 @@ export async function POST(req: NextRequest) {
     return NextResponse.json({ exam }, { status: 201 });
   } catch (err) {
     console.error('Import exam error:', err);
-    return NextResponse.json({ error: 'Lỗi khi nhập đề thi.' }, { status: 500 });
+    const detail = err instanceof Error ? err.message : '';
+    return NextResponse.json(
+      { error: detail ? `Lỗi khi nhập đề thi: ${detail}` : 'Lỗi khi nhập đề thi.' },
+      { status: 500 },
+    );
   }
 }

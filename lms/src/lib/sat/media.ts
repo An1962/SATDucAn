@@ -53,7 +53,7 @@ export async function storeMediaBuffer(
   buffer: Buffer,
   ext: string,
   contentType: string,
-): Promise<{ url: string; storage: 'supabase' | 'local' }> {
+): Promise<{ url: string; storage: 'supabase' | 'local' | 'inline' }> {
   const hash = crypto.createHash('sha256').update(buffer).digest('hex').slice(0, 24);
   const safeExt = ext.replace(/[^a-z0-9]/gi, '').toLowerCase() || 'bin';
   const filename = `${hash}.${safeExt}`;
@@ -63,14 +63,22 @@ export async function storeMediaBuffer(
     return { url: supabasePublicUrl, storage: 'supabase' };
   }
 
-  await fs.mkdir(UPLOADS_DIR, { recursive: true });
-  const targetPath = path.join(UPLOADS_DIR, filename);
+  // Try local filesystem in dev; gracefully fall back to inline data URI on read-only serverless FS (e.g. Vercel)
   try {
-    await fs.access(targetPath);
+    await fs.mkdir(UPLOADS_DIR, { recursive: true });
+    const targetPath = path.join(UPLOADS_DIR, filename);
+    try {
+      await fs.access(targetPath);
+    } catch {
+      await fs.writeFile(targetPath, buffer);
+    }
+    return { url: `/api/uploads/${filename}`, storage: 'local' };
   } catch {
-    await fs.writeFile(targetPath, buffer);
+    return {
+      url: `data:${contentType};base64,${buffer.toString('base64')}`,
+      storage: 'inline',
+    };
   }
-  return { url: `/api/uploads/${filename}`, storage: 'local' };
 }
 
 export async function extractBase64Images(html: string): Promise<string> {
