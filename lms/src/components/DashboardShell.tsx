@@ -14,6 +14,7 @@ const STAFF_GROUPS: NavGroup[] = [
   {
     title: 'Vận hành lớp học',
     items: [
+      { href: '/admin/students', label: 'Học viên' },
       { href: '/admin/classes', label: 'Lớp học & Giao bài' },
       { href: '/ta/attendance', label: 'Điểm danh' },
       { href: '/ta/gradebook', label: 'Bảng điểm (Ma trận)' },

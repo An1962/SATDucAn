@@ -108,11 +108,17 @@ export async function getSessionUser(): Promise<SessionUser | null> {
   if (user.jti) {
     const dbSession = await prisma.userSession.findUnique({
       where: { tokenId: user.jti },
-      select: { revokedAt: true },
+      select: { revokedAt: true, user: { select: { isLocked: true } } },
     });
-    if (dbSession && dbSession.revokedAt) {
+    if (dbSession && (dbSession.revokedAt || dbSession.user.isLocked)) {
       return null;
     }
+  } else {
+    const dbUser = await prisma.user.findUnique({
+      where: { id: user.id },
+      select: { isLocked: true },
+    });
+    if (dbUser?.isLocked) return null;
   }
 
   return user;

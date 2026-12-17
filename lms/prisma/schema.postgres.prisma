@@ -14,6 +14,7 @@ model User {
   passwordHash String   @map("password_hash")
   fullName     String   @map("full_name")
   role         String   @default("student") // admin | ta | student
+  isLocked     Boolean  @default(false) @map("is_locked")
   source       String   @default("admin_created") // admin_created | self_registered | imported
   targetScore  Int?     @map("target_score")
   leadNote     String?  @map("lead_note")

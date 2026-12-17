@@ -22,6 +22,12 @@ export async function POST(req: NextRequest) {
     if (!user) {
       return NextResponse.json({ error: 'Email hoặc mật khẩu không đúng.' }, { status: 401 });
     }
+    if (user.isLocked) {
+      return NextResponse.json(
+        { error: 'Tài khoản của bạn đã bị khóa. Vui lòng liên hệ quản trị viên.' },
+        { status: 403 },
+      );
+    }
 
     const valid = await bcrypt.compare(password, user.passwordHash);
     if (!valid) {
