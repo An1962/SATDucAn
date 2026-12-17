@@ -6,6 +6,7 @@
   var desmosInstance = null;
   var desmosLoading = false;
   var desmosFailed = false;
+  var enableDesmos = true;
   var activeCalcTab = 'desmos'; // 'desmos' | 'dacalc'
   var uiInjected = false;
   var isExpanded = false;
@@ -15,6 +16,10 @@
     if (msg && msg.type === 'SAT_LMS_INIT' && msg.payload) {
       if (msg.payload.desmosApiKey) {
         desmosApiKey = String(msg.payload.desmosApiKey).trim() || DESMOS_DEMO_KEY;
+      }
+      if (typeof msg.payload.enableDesmos === 'boolean') {
+        enableDesmos = msg.payload.enableDesmos;
+        if (!enableDesmos) activeCalcTab = 'dacalc';
       }
       // Show brief Bluebook transition notice when entering Module 2
       if (msg.payload.moduleIndex === 2) {
@@ -158,7 +163,7 @@
     var btnDa = document.getElementById('da-tab-dacalc');
     if (!desmosWrap || !daCalcEl) return;
 
-    if (mode === 'desmos' && !desmosFailed) {
+    if (mode === 'desmos' && enableDesmos && !desmosFailed) {
       desmosWrap.style.display = 'block';
       daCalcEl.style.display = 'none';
       if (btnDesmos) {

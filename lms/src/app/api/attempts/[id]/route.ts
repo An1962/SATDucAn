@@ -138,6 +138,10 @@ export async function PATCH(
     where: { id },
     data: {
       elapsedSec: typeof body?.elapsedSec === 'number' ? Math.max(0, Math.floor(body.elapsedSec)) : attempt.elapsedSec,
+      tabSwitchCount:
+        typeof body?.tabSwitchCount === 'number'
+          ? Math.max(attempt.tabSwitchCount, Math.floor(body.tabSwitchCount))
+          : attempt.tabSwitchCount,
       stateJson: JSON.stringify({
         currentQIndex: body?.currentQIndex ?? 0,
         timeLeft: body?.timeLeft ?? 0,
@@ -312,6 +316,10 @@ export async function POST(
         status: 'submitted',
         submittedAt: new Date(),
         elapsedSec: attempt.elapsedSec + elapsedSec,
+        tabSwitchCount:
+          typeof body?.tabSwitchCount === 'number'
+            ? Math.max(attempt.tabSwitchCount, Math.floor(body.tabSwitchCount))
+            : attempt.tabSwitchCount,
         rawCorrect: totalRawCorrect,
         rawTotal: totalRawGradable,
         scaledRw,

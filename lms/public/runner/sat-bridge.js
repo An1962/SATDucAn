@@ -12,6 +12,8 @@
     answerPolicy: 'immediate',
     isReview: false,
     hasNextModule: false,
+    trackTabSwitch: false,
+    tabSwitchCount: 0,
     syncTimer: null,
     lastSnapshot: null,
   };
@@ -51,6 +53,7 @@
       currentQIndex: typeof currentQIndex === 'number' ? currentQIndex : 0,
       timeLeft: typeof timeLeft === 'number' ? timeLeft : 0,
       elapsedSec: spent,
+      tabSwitchCount: bridgeState.tabSwitchCount,
       userAnswers: typeof userAnswers === 'object' && userAnswers ? Object.assign({}, userAnswers) : {},
       userAnnotations: typeof userAnnotations === 'object' && userAnnotations ? Object.assign({}, userAnnotations) : {},
       eliminatedOptions: elim,
@@ -73,6 +76,8 @@
     bridgeState.answerPolicy = payload.answerPolicy || 'immediate';
     bridgeState.isReview = payload.mode === 'review';
     bridgeState.hasNextModule = Boolean(payload.hasNextModule);
+    bridgeState.trackTabSwitch = Boolean(payload.trackTabSwitch);
+    bridgeState.tabSwitchCount = Number(payload.tabSwitchCount) || 0;
 
     // Update global config & questions
     if (payload.config) {
@@ -217,6 +222,13 @@
           });
         }
       }
+    }
+  });
+
+  document.addEventListener('visibilitychange', function () {
+    if (document.hidden && bridgeState.initialized && !bridgeState.isReview && bridgeState.trackTabSwitch) {
+      bridgeState.tabSwitchCount += 1;
+      scheduleSync();
     }
   });
 

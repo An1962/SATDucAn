@@ -124,6 +124,8 @@ export async function POST(req: NextRequest) {
         title,
         examType: body?.examType === 'topical' ? 'topical' : 'homework',
         section,
+        enableDesmos: typeof body?.enableDesmos === 'boolean' ? body.enableDesmos : section === 'math',
+        trackTabSwitch: Boolean(body?.trackTabSwitch),
         configJson: JSON.stringify({ ...configObj, title, section, timeLimit: timeLimitMin }),
         createdBy: auth.user.id,
         modules: {

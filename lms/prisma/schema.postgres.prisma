@@ -68,14 +68,16 @@ model ClassMember {
 }
 
 model Exam {
-  id          String   @id @default(cuid())
-  title       String
-  examType    String   @default("homework") @map("exam_type") // homework | topical | full_sat
-  section     String   @default("rw") // rw | math | full
-  configJson  String   @default("{}") @map("config_json")
-  isPublished Boolean  @default(true) @map("is_published")
-  createdBy   String   @map("created_by")
-  createdAt   DateTime @default(now()) @map("created_at")
+  id             String   @id @default(cuid())
+  title          String
+  examType       String   @default("homework") @map("exam_type") // homework | topical | full_sat
+  section        String   @default("rw") // rw | math | full
+  configJson     String   @default("{}") @map("config_json")
+  enableDesmos   Boolean  @default(true) @map("enable_desmos")
+  trackTabSwitch Boolean  @default(false) @map("track_tab_switch")
+  isPublished    Boolean  @default(true) @map("is_published")
+  createdBy      String   @map("created_by")
+  createdAt      DateTime @default(now()) @map("created_at")
 
   creator     User         @relation("ExamCreator", fields: [createdBy], references: [id])
   modules     ExamModule[]
@@ -131,6 +133,10 @@ model Assignment {
   instructions          String?
   openAt                DateTime  @default(now()) @map("open_at")
   dueAt                 DateTime? @map("due_at")
+  closeAt               DateTime? @map("close_at")
+  resultReleaseAt       DateTime? @map("result_release_at")
+  enableDesmos          Boolean   @default(true) @map("enable_desmos")
+  trackTabSwitch        Boolean   @default(false) @map("track_tab_switch")
   maxAttempts           Int       @default(3) @map("max_attempts")
   answerPolicy          String    @default("immediate") @map("answer_policy") // immediate | after_deadline | never
   createdBy             String    @map("created_by")
@@ -155,6 +161,7 @@ model Attempt {
   startedAt          DateTime  @default(now()) @map("started_at")
   submittedAt        DateTime? @map("submitted_at")
   elapsedSec         Int       @default(0) @map("elapsed_sec")
+  tabSwitchCount     Int       @default(0) @map("tab_switch_count")
   rawCorrect         Int       @default(0) @map("raw_correct")
   rawTotal           Int       @default(0) @map("raw_total")
   scaledRw           Int?      @map("scaled_rw")
@@ -315,15 +322,16 @@ model Topic {
 }
 
 model Course {
-  id          String   @id @default(cuid())
-  topicId     String?  @map("topic_id")
-  title       String
-  slug        String   @unique
-  description String   @default("")
-  isFree      Boolean  @default(false) @map("is_free")
-  priceVnd    Int      @default(0) @map("price_vnd")
-  status      String   @default("published") // draft | published | archived
-  createdAt   DateTime @default(now()) @map("created_at")
+  id              String   @id @default(cuid())
+  topicId         String?  @map("topic_id")
+  title           String
+  slug            String   @unique
+  description     String   @default("")
+  isFree          Boolean  @default(false) @map("is_free")
+  priceVnd        Int      @default(0) @map("price_vnd")
+  showInstructors Boolean  @default(true) @map("show_instructors")
+  status          String   @default("published") // draft | published | archived
+  createdAt       DateTime @default(now()) @map("created_at")
 
   topic           Topic?             @relation(fields: [topicId], references: [id], onDelete: SetNull)
   sections        CourseSection[]
@@ -349,15 +357,22 @@ model CourseSection {
 }
 
 model Lesson {
-  id           String  @id @default(cuid())
-  sectionId    String  @map("section_id")
-  title        String
-  lessonType   String  @default("document_pdf") @map("lesson_type") // video_embed | document_pdf | webtest_exam | manual_submission
-  contentUrl   String? @map("content_url")
-  examId       String? @map("exam_id")
-  assignmentId String? @map("assignment_id")
-  orderIndex   Int     @default(0) @map("order_index")
-  status       String  @default("active") // active | hidden | archived
+  id              String    @id @default(cuid())
+  sectionId       String    @map("section_id")
+  title           String
+  lessonType      String    @default("document_pdf") @map("lesson_type") // video_embed | document_pdf | webtest_exam | manual_submission
+  contentUrl      String?   @map("content_url")
+  examId          String?   @map("exam_id")
+  assignmentId    String?   @map("assignment_id")
+  openAt          DateTime? @map("open_at")
+  closeAt         DateTime? @map("close_at")
+  resultReleaseAt DateTime? @map("result_release_at")
+  enableDesmos    Boolean   @default(true) @map("enable_desmos")
+  trackTabSwitch  Boolean   @default(false) @map("track_tab_switch")
+  maxAttempts     Int       @default(3) @map("max_attempts")
+  answerPolicy    String    @default("immediate") @map("answer_policy")
+  orderIndex      Int       @default(0) @map("order_index")
+  status          String    @default("active") // active | hidden | archived
 
   section CourseSection @relation(fields: [sectionId], references: [id], onDelete: Cascade)
 
