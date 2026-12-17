@@ -21,10 +21,12 @@ interface ExamRow {
 
 interface PreviewQuestion {
   type: string;
+  skill?: string;
   stimulus: string;
   stem: string;
   options: { A?: string; B?: string; C?: string; D?: string };
   correct: string;
+  explAnswer?: string;
 }
 
 export function AdminExamsClient() {
@@ -36,9 +38,13 @@ export function AdminExamsClient() {
   const [enableDesmos, setEnableDesmos] = useState(true);
   const [trackTabSwitch, setTrackTabSwitch] = useState(false);
 
-  // Staged JSON v5 for live preview before saving
+  // Staged JSON v5 or DOCX for live preview before saving
   const [stagedJsonBank, setStagedJsonBank] = useState<Record<string, unknown> | null>(null);
   const [stagedJsonQuestions, setStagedJsonQuestions] = useState<PreviewQuestion[]>([]);
+  const [stagedDocxFile, setStagedDocxFile] = useState<File | null>(null);
+  const [docxTitle, setDocxTitle] = useState('');
+  const [docxSection, setDocxSection] = useState<'rw' | 'math'>('math');
+  const [docxQuestions, setDocxQuestions] = useState<PreviewQuestion[]>([]);
 
   async function loadExams() {
     const res = await fetch('/api/exams');
@@ -149,7 +155,61 @@ export function AdminExamsClient() {
     }
   }
 
-  const previewList = stagedJsonQuestions.length > 0 ? stagedJsonQuestions : parsedTextPreview;
+  async function handleDocxSelect(e: React.ChangeEvent<HTMLInputElement>) {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    setStatus('Đang phân tích file Word (.docx) — OMML, gạch chân đáp án, ảnh & lời giải...');
+    const formData = new FormData();
+    formData.append('file', file);
+    formData.append('previewOnly', '1');
+    try {
+      const res = await fetch('/api/exams/import', { method: 'POST', body: formData });
+      const data = await res.json();
+      if (res.ok && Array.isArray(data.questions)) {
+        setStagedJsonBank(null);
+        setStagedJsonQuestions([]);
+        setStagedDocxFile(file);
+        setDocxTitle(file.name.replace(/\.docx$/i, ''));
+        setDocxQuestions(data.questions);
+        setStatus(
+          `Đã đọc ${data.stats.total} câu từ .docx (${data.stats.mcq} MCQ, ${data.stats.spr} SPR, ${data.stats.withAnswers} có đáp án, ${data.stats.withExplanations} có lời giải, ${data.stats.imagesExtracted} ảnh).`,
+        );
+      } else {
+        setStatus(data.error || 'Không thể đọc file .docx.');
+      }
+    } catch {
+      setStatus('Lỗi kết nối khi phân tích .docx.');
+    }
+    e.target.value = '';
+  }
+
+  async function handleCommitDocx() {
+    if (!stagedDocxFile) return;
+    setStatus('Đang lưu đề Word (.docx) vào Ngân hàng đề...');
+    const formData = new FormData();
+    formData.append('file', stagedDocxFile);
+    formData.append('title', docxTitle || stagedDocxFile.name.replace(/\.docx$/i, ''));
+    formData.append('section', docxSection);
+    formData.append('enableDesmos', String(enableDesmos));
+    formData.append('trackTabSwitch', String(trackTabSwitch));
+    const res = await fetch('/api/exams/import', { method: 'POST', body: formData });
+    const data = await res.json();
+    if (res.ok) {
+      setStatus(`Đã lưu thành công đề "${data.exam.title}"!`);
+      setStagedDocxFile(null);
+      setDocxQuestions([]);
+      loadExams();
+    } else {
+      setStatus(data.error || 'Lỗi lưu đề .docx.');
+    }
+  }
+
+  const previewList: PreviewQuestion[] =
+    docxQuestions.length > 0
+      ? docxQuestions
+      : stagedJsonQuestions.length > 0
+      ? stagedJsonQuestions
+      : parsedTextPreview;
 
   return (
     <div className="space-y-6">
@@ -191,7 +251,46 @@ export function AdminExamsClient() {
       <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">
         <div className="lg:col-span-6 space-y-5">
           <div className="bg-white p-5 rounded-xl border border-slate-200 shadow-sm space-y-3">
-            <h2 className="font-bold text-sm text-slate-800">Cách 1: Nhập file JSON (sat-bluebook-ducan v5)</h2>
+            <h2 className="font-bold text-sm text-slate-800">
+              Cách 1: Nhập file Word (.docx) — OMML, Gạch chân đáp án, Ảnh &amp; Lời giải
+            </h2>
+            <input
+              type="file"
+              accept=".docx"
+              onChange={handleDocxSelect}
+              className="block w-full text-xs text-slate-600 file:mr-3 file:py-2 file:px-4 file:rounded-lg file:border-0 file:text-xs file:font-bold file:bg-amber-500 file:text-[#003366] cursor-pointer"
+            />
+            {stagedDocxFile && (
+              <div className="space-y-2 pt-2 border-t border-slate-100">
+                <div className="grid grid-cols-3 gap-2">
+                  <input
+                    value={docxTitle}
+                    onChange={(e) => setDocxTitle(e.target.value)}
+                    placeholder="Tên đề thi"
+                    className="col-span-2 px-3 py-1.5 border border-slate-300 rounded-lg text-xs"
+                  />
+                  <select
+                    value={docxSection}
+                    onChange={(e) => setDocxSection(e.target.value as 'rw' | 'math')}
+                    className="px-2 py-1.5 border border-slate-300 rounded-lg text-xs bg-white"
+                  >
+                    <option value="math">Toán học</option>
+                    <option value="rw">Đọc &amp; Viết</option>
+                  </select>
+                </div>
+                <button
+                  type="button"
+                  onClick={handleCommitDocx}
+                  className="px-4 py-2 rounded-lg bg-emerald-600 text-white font-bold text-xs cursor-pointer"
+                >
+                  Lưu đề .docx ({docxQuestions.length} câu) vào Ngân hàng đề →
+                </button>
+              </div>
+            )}
+          </div>
+
+          <div className="bg-white p-5 rounded-xl border border-slate-200 shadow-sm space-y-3">
+            <h2 className="font-bold text-sm text-slate-800">Cách 2: Nhập file JSON (sat-bluebook-ducan v5)</h2>
             <input
               type="file"
               accept=".json"
@@ -210,7 +309,7 @@ export function AdminExamsClient() {
           </div>
 
           <form onSubmit={handleTextImport} className="bg-white p-5 rounded-xl border border-slate-200 shadow-sm space-y-3">
-            <h2 className="font-bold text-sm text-slate-800">Cách 2: Paste văn bản chuẩn SatParser</h2>
+            <h2 className="font-bold text-sm text-slate-800">Cách 3: Paste văn bản chuẩn SatParser</h2>
             <div className="grid grid-cols-3 gap-2">
               <input
                 value={textTitle}
@@ -259,6 +358,11 @@ export function AdminExamsClient() {
                 <div key={idx} className="p-3.5 rounded-lg bg-slate-50 border border-slate-200 space-y-2 text-xs">
                   <div className="font-bold text-[#003366]">
                     Câu {idx + 1} ({q.type.toUpperCase()}) — Đáp án: {q.correct || '—'}
+                    {q.skill && (
+                      <span className="ml-2 px-1.5 py-0.5 rounded bg-amber-100 text-amber-900 text-[10px]">
+                        {q.skill}
+                      </span>
+                    )}
                   </div>
                   {q.stimulus && <MathContent className="text-slate-700" html={q.stimulus} />}
                   <MathContent className="font-semibold text-slate-900" html={q.stem} />

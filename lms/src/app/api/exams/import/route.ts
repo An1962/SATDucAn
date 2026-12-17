@@ -4,6 +4,7 @@ import { requireRole } from '@/lib/auth';
 import { SatParser } from '@/lib/sat/parser';
 import { sanitizeHTML, textToHTML } from '@/lib/sat/sanitizer';
 import { extractBase64Images } from '@/lib/sat/media';
+import { parseDocxBuffer } from '@/lib/sat/docx-parser';
 
 interface IncomingV5Question {
   id?: string | number;
@@ -23,6 +24,82 @@ export async function POST(req: NextRequest) {
   if (auth.error) return auth.error;
 
   try {
+    const contentType = req.headers.get('content-type') || '';
+    if (contentType.includes('multipart/form-data')) {
+      const formData = await req.formData();
+      const file = formData.get('file') as File | null;
+      const previewOnly = formData.get('previewOnly') === '1';
+      if (!file) {
+        return NextResponse.json({ error: 'Vui lòng chọn file .docx.' }, { status: 400 });
+      }
+      const buffer = Buffer.from(await file.arrayBuffer());
+      const parsed = await parseDocxBuffer(buffer);
+      if (previewOnly) {
+        return NextResponse.json(parsed);
+      }
+
+      const title =
+        String(formData.get('title') || '').trim() ||
+        file.name.replace(/\.docx$/i, '') ||
+        'Đề SAT từ Word (.docx)';
+      const section: 'rw' | 'math' = formData.get('section') === 'rw' ? 'rw' : 'math';
+      const timeLimitMin = Math.min(180, Math.max(1, Number(formData.get('timeLimit')) || 32));
+      const enableDesmos = formData.get('enableDesmos') !== 'false';
+      const trackTabSwitch = formData.get('trackTabSwitch') === 'true';
+
+      if (!parsed.questions.length) {
+        return NextResponse.json(
+          { error: parsed.warnings[0] || 'Không tìm thấy câu hỏi trong file .docx.' },
+          { status: 400 },
+        );
+      }
+
+      const exam = await prisma.exam.create({
+        data: {
+          title,
+          examType: 'homework',
+          section,
+          enableDesmos,
+          trackTabSwitch,
+          configJson: JSON.stringify({ title, section, timeLimit: timeLimitMin }),
+          createdBy: auth.user.id,
+          modules: {
+            create: {
+              section,
+              moduleIndex: 1,
+              difficultyTier: 'base',
+              timeLimitMin,
+              questions: {
+                create: parsed.questions.map((q, idx) => ({
+                  orderIndex: idx,
+                  externalId: q.id.slice(0, 100),
+                  type: q.type,
+                  skill: q.skill,
+                  difficulty: q.difficulty,
+                  stimulusHtml: sanitizeHTML(q.stimulus),
+                  stemHtml: sanitizeHTML(q.stem),
+                  optionsJson: JSON.stringify({
+                    A: sanitizeHTML(q.options.A),
+                    B: sanitizeHTML(q.options.B),
+                    C: sanitizeHTML(q.options.C),
+                    D: sanitizeHTML(q.options.D),
+                  }),
+                  correctAnswer: q.correct,
+                  explPassageHtml: sanitizeHTML(q.explPassage),
+                  explAnswerHtml: sanitizeHTML(q.explAnswer),
+                })),
+              },
+            },
+          },
+        },
+        include: {
+          modules: { include: { _count: { select: { questions: true } } } },
+        },
+      });
+
+      return NextResponse.json({ exam, stats: parsed.stats }, { status: 201 });
+    }
+
     const body = await req.json();
     const mode = body?.mode === 'text' ? 'text' : 'json';
 

@@ -430,7 +430,7 @@ export function grade(question: { type: string; correct?: string | null }, user:
   }
 
   const alternatives = key
-    .split(/[;|]/)
+    .split(/\/\/|[;|]/)
     .map((s) => s.trim())
     .filter(Boolean);
   if (!alternatives.length) return 'ungraded';
