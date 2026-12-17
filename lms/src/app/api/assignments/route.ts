@@ -36,7 +36,7 @@ export async function GET(req: NextRequest) {
             select: {
               id: true,
               timeLimitMin: true,
-              _count: { select: { questions: true } },
+              _count: { select: { questions: { where: { isArchived: false } } } },
             },
           },
         },

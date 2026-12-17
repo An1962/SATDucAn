@@ -3,6 +3,8 @@
 import Link from 'next/link';
 import { useEffect, useMemo, useState } from 'react';
 import * as XLSX from 'xlsx';
+import { MathContent } from '@/components/MathContent';
+import { SatParser } from '@/lib/sat/parser';
 
 const CATEGORY_TABS = [
   { key: 'diagnostic', label: '1. Diagnostic' },
@@ -110,6 +112,16 @@ export function CourseAdminDetailClient({ courseId }: { courseId: string }) {
   const [selectedAssignId, setSelectedAssignId] = useState('');
   const [progressQuery, setProgressQuery] = useState('');
 
+  // Inline exam creation / upload inside lesson editor (Yêu cầu 1)
+  const [examSourceMode, setExamSourceMode] = useState<'existing' | 'upload' | 'empty'>('existing');
+  const [examSearchFilter, setExamSearchFilter] = useState('');
+  const [inlineExamTitle, setInlineExamTitle] = useState('');
+  const [inlineExamSection, setInlineExamSection] = useState<'math' | 'rw' | 'full'>('math');
+  const [inlineTextSource, setInlineTextSource] = useState('');
+  const [inlineStagedJson, setInlineStagedJson] = useState<Record<string, unknown> | null>(null);
+  const [inlinePreviewQs, setInlinePreviewQs] = useState<Array<{ type: string; stimulus: string; stem: string; correct: string }>>([]);
+  const [inlineBusy, setInlineBusy] = useState(false);
+
   async function loadDetail() {
     const res = await fetch(`/api/admin/courses/${courseId}`);
     if (!res.ok) return;
@@ -162,6 +174,112 @@ export function CourseAdminDetailClient({ courseId }: { courseId: string }) {
     ]);
     setStatusMsg('Đã lưu thông tin khóa học & danh sách giảng viên!');
     loadDetail();
+  }
+
+  async function handleInlineExamFile(e: React.ChangeEvent<HTMLInputElement>) {
+    const file = e.target.files?.[0];
+    if (!file || !editingLesson) return;
+    setInlineBusy(true);
+    try {
+      if (file.name.toLowerCase().endsWith('.docx')) {
+        const fd = new FormData();
+        fd.append('file', file);
+        fd.append('title', inlineExamTitle.trim() || editingLesson.title);
+        fd.append('section', inlineExamSection === 'rw' ? 'rw' : 'math');
+        fd.append('enableDesmos', String(editingLesson.enableDesmos));
+        fd.append('trackTabSwitch', String(editingLesson.trackTabSwitch));
+        const res = await fetch('/api/exams/import', { method: 'POST', body: fd });
+        const d = await res.json();
+        if (res.ok && d.exam) {
+          setAllExams((prev) => [{ id: d.exam.id, title: d.exam.title, section: d.exam.section }, ...prev]);
+          setEditingLesson({ ...editingLesson, examId: d.exam.id });
+          setExamSourceMode('existing');
+          setStatusMsg(`Đã tải đề Word "${d.exam.title}" và gắn thẳng vào bài học!`);
+        } else {
+          setStatusMsg(d.error || 'Lỗi đọc file .docx.');
+        }
+      } else {
+        const content = await file.text();
+        const parsed = JSON.parse(content);
+        const list = Array.isArray(parsed) ? parsed : parsed?.questions || [];
+        setInlineStagedJson(parsed);
+        setInlinePreviewQs(list.slice(0, 8));
+        setStatusMsg(`Đã đọc ${list.length} câu từ JSON. Bấm "Tạo & Gắn đề vào bài học" để lưu.`);
+      }
+    } catch {
+      setStatusMsg('File không hợp lệ.');
+    } finally {
+      setInlineBusy(false);
+      e.target.value = '';
+    }
+  }
+
+  async function handleCommitInlineUpload() {
+    if (!editingLesson) return;
+    setInlineBusy(true);
+    try {
+      const payload = inlineStagedJson
+        ? {
+            mode: 'json',
+            bank: { ...inlineStagedJson, title: inlineExamTitle.trim() || editingLesson.title },
+            enableDesmos: editingLesson.enableDesmos,
+            trackTabSwitch: editingLesson.trackTabSwitch,
+          }
+        : {
+            mode: 'text',
+            title: inlineExamTitle.trim() || editingLesson.title,
+            section: inlineExamSection === 'rw' ? 'rw' : 'math',
+            text: inlineTextSource,
+            enableDesmos: editingLesson.enableDesmos,
+            trackTabSwitch: editingLesson.trackTabSwitch,
+          };
+      const res = await fetch('/api/exams/import', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(payload),
+      });
+      const d = await res.json();
+      if (res.ok && d.exam) {
+        setAllExams((prev) => [{ id: d.exam.id, title: d.exam.title, section: d.exam.section }, ...prev]);
+        setEditingLesson({ ...editingLesson, examId: d.exam.id });
+        setInlineStagedJson(null);
+        setInlineTextSource('');
+        setInlinePreviewQs([]);
+        setExamSourceMode('existing');
+        setStatusMsg(`Đã tạo đề "${d.exam.title}" và gắn vào bài học!`);
+      } else {
+        setStatusMsg(d.error || 'Lỗi tạo đề.');
+      }
+    } finally {
+      setInlineBusy(false);
+    }
+  }
+
+  async function handleCreateInlineEmptyExam() {
+    if (!editingLesson) return;
+    setInlineBusy(true);
+    try {
+      const res = await fetch('/api/exams', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          action: 'create_empty',
+          title: inlineExamTitle.trim() || editingLesson.title,
+          section: inlineExamSection,
+          enableDesmos: editingLesson.enableDesmos,
+          trackTabSwitch: editingLesson.trackTabSwitch,
+        }),
+      });
+      const d = await res.json();
+      if (res.ok && d.exam) {
+        setAllExams((prev) => [{ id: d.exam.id, title: d.exam.title, section: d.exam.section }, ...prev]);
+        setEditingLesson({ ...editingLesson, examId: d.exam.id });
+        setExamSourceMode('existing');
+        setStatusMsg(`Đã tạo đề trống "${d.exam.title}". Bấm "Chỉnh sửa nội dung đề thi" để thêm câu!`);
+      }
+    } finally {
+      setInlineBusy(false);
+    }
   }
 
   async function handleAddSection(e: React.FormEvent) {
@@ -677,25 +795,190 @@ export function CourseAdminDetailClient({ courseId }: { courseId: string }) {
 
                       {editingLesson.lessonType === 'webtest_exam' && (
                         <div className="space-y-3 p-3.5 rounded-lg bg-white border border-slate-200">
-                          <div>
-                            <label className="block text-[11px] font-bold text-slate-600 mb-1">
-                              Chọn đề thi từ Ngân hàng đề
-                            </label>
-                            <select
-                              value={editingLesson.examId || ''}
-                              onChange={(e) =>
-                                setEditingLesson({ ...editingLesson, examId: e.target.value })
-                              }
-                              className="w-full px-3 py-2 border border-slate-300 rounded-lg text-xs bg-white"
-                            >
-                              <option value="">-- Chọn đề thi --</option>
-                              {allExams.map((ex) => (
-                                <option key={ex.id} value={ex.id}>
-                                  {ex.title} ({ex.section.toUpperCase()})
-                                </option>
-                              ))}
-                            </select>
+                          <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-100 pb-2">
+                            <div className="flex flex-wrap gap-1.5 text-[11px]">
+                              <button
+                                type="button"
+                                onClick={() => setExamSourceMode('existing')}
+                                className={`px-2.5 py-1 rounded font-bold border ${
+                                  examSourceMode === 'existing'
+                                    ? 'bg-[#004488] text-white border-[#004488]'
+                                    : 'bg-slate-50 text-slate-700 border-slate-200'
+                                }`}
+                              >
+                                Chọn mã đề có sẵn
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  setExamSourceMode('upload');
+                                  setInlineExamTitle(editingLesson.title);
+                                }}
+                                className={`px-2.5 py-1 rounded font-bold border ${
+                                  examSourceMode === 'upload'
+                                    ? 'bg-[#004488] text-white border-[#004488]'
+                                    : 'bg-slate-50 text-slate-700 border-slate-200'
+                                }`}
+                              >
+                                + Tải đề mới tại đây
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  setExamSourceMode('empty');
+                                  setInlineExamTitle(editingLesson.title);
+                                }}
+                                className={`px-2.5 py-1 rounded font-bold border ${
+                                  examSourceMode === 'empty'
+                                    ? 'bg-[#004488] text-white border-[#004488]'
+                                    : 'bg-slate-50 text-slate-700 border-slate-200'
+                                }`}
+                              >
+                                + Tạo đề trống thêm từng câu
+                              </button>
+                            </div>
+
+                            {editingLesson.examId && (
+                              <Link
+                                href={`/admin/exams/${editingLesson.examId}/edit?returnTo=${encodeURIComponent(`/admin/courses/${courseId}`)}`}
+                                className="px-3 py-1.5 rounded-lg bg-amber-500 text-slate-950 text-[11px] font-black hover:bg-amber-400"
+                              >
+                                ✎ Chỉnh sửa nội dung đề thi (Danh sách câu hỏi)
+                              </Link>
+                            )}
                           </div>
+
+                          {examSourceMode === 'existing' && (
+                            <div className="space-y-1.5">
+                              <input
+                                value={examSearchFilter}
+                                onChange={(e) => setExamSearchFilter(e.target.value)}
+                                placeholder="Tìm nhanh tên mã đề..."
+                                className="w-full px-3 py-1.5 border border-slate-200 rounded text-xs"
+                              />
+                              <select
+                                value={editingLesson.examId || ''}
+                                onChange={(e) =>
+                                  setEditingLesson({ ...editingLesson, examId: e.target.value })
+                                }
+                                className="w-full px-3 py-2 border border-slate-300 rounded-lg text-xs bg-white"
+                              >
+                                <option value="">-- Chọn đề thi --</option>
+                                {allExams
+                                  .filter((ex) =>
+                                    !examSearchFilter.trim()
+                                      ? true
+                                      : ex.title.toLowerCase().includes(examSearchFilter.trim().toLowerCase()),
+                                  )
+                                  .map((ex) => (
+                                    <option key={ex.id} value={ex.id}>
+                                      {ex.title} ({ex.section.toUpperCase()})
+                                    </option>
+                                  ))}
+                              </select>
+                            </div>
+                          )}
+
+                          {examSourceMode === 'upload' && (
+                            <div className="space-y-2.5 p-3 rounded-lg bg-slate-50 border border-slate-200 text-xs">
+                              <div className="grid grid-cols-3 gap-2">
+                                <input
+                                  value={inlineExamTitle}
+                                  onChange={(e) => setInlineExamTitle(e.target.value)}
+                                  placeholder="Tên mã đề mới (mặc định tên bài)..."
+                                  className="col-span-2 px-2.5 py-1.5 border border-slate-300 rounded bg-white"
+                                />
+                                <select
+                                  value={inlineExamSection}
+                                  onChange={(e) =>
+                                    setInlineExamSection(e.target.value as 'math' | 'rw' | 'full')
+                                  }
+                                  className="px-2 py-1.5 border border-slate-300 rounded bg-white"
+                                >
+                                  <option value="math">Math</option>
+                                  <option value="rw">RW</option>
+                                </select>
+                              </div>
+                              <div>
+                                <label className="block font-bold text-slate-600 mb-1">
+                                  Upload file Word (.docx) hoặc JSON v5:
+                                </label>
+                                <input
+                                  type="file"
+                                  accept=".docx,.json,application/json,application/vnd.openxmlformats-officedocument.wordprocessingml.document"
+                                  disabled={inlineBusy}
+                                  onChange={handleInlineExamFile}
+                                  className="block w-full text-xs"
+                                />
+                              </div>
+                              <textarea
+                                rows={3}
+                                value={inlineTextSource}
+                                onChange={(e) => {
+                                  setInlineTextSource(e.target.value);
+                                  setInlineStagedJson(null);
+                                  setInlinePreviewQs(
+                                    e.target.value.trim()
+                                      ? SatParser.parse(e.target.value).questions.slice(0, 6)
+                                      : [],
+                                  );
+                                }}
+                                placeholder="Hoặc dán text SatParser (Câu 1: ...) để xem trước..."
+                                className="w-full px-2.5 py-1.5 border border-slate-300 rounded font-mono text-[11px] bg-white"
+                              />
+                              {inlinePreviewQs.length > 0 && (
+                                <div className="max-h-40 overflow-y-auto space-y-1.5 bg-white p-2 rounded border border-slate-200">
+                                  {inlinePreviewQs.map((pq, idx) => (
+                                    <div key={idx} className="text-[11px] border-b border-slate-100 pb-1">
+                                      <b>Câu {idx + 1}:</b> <MathContent html={pq.stem} />
+                                    </div>
+                                  ))}
+                                </div>
+                              )}
+                              {(inlineStagedJson || inlineTextSource.trim()) && (
+                                <button
+                                  type="button"
+                                  disabled={inlineBusy}
+                                  onClick={handleCommitInlineUpload}
+                                  className="px-3.5 py-2 rounded-lg bg-emerald-600 text-white font-bold"
+                                >
+                                  {inlineBusy ? 'Đang tạo...' : 'Tạo & Gắn đề vào bài học'}
+                                </button>
+                              )}
+                            </div>
+                          )}
+
+                          {examSourceMode === 'empty' && (
+                            <div className="space-y-2 p-3 rounded-lg bg-slate-50 border border-slate-200 text-xs">
+                              <div className="grid grid-cols-3 gap-2">
+                                <input
+                                  value={inlineExamTitle}
+                                  onChange={(e) => setInlineExamTitle(e.target.value)}
+                                  placeholder="Tên mã đề trống..."
+                                  className="col-span-2 px-2.5 py-1.5 border border-slate-300 rounded bg-white"
+                                />
+                                <select
+                                  value={inlineExamSection}
+                                  onChange={(e) =>
+                                    setInlineExamSection(e.target.value as 'math' | 'rw' | 'full')
+                                  }
+                                  className="px-2 py-1.5 border border-slate-300 rounded bg-white"
+                                >
+                                  <option value="math">Math</option>
+                                  <option value="rw">RW</option>
+                                  <option value="full">Full SAT</option>
+                                </select>
+                              </div>
+                              <button
+                                type="button"
+                                disabled={inlineBusy}
+                                onClick={handleCreateInlineEmptyExam}
+                                className="px-3.5 py-2 rounded-lg bg-emerald-600 text-white font-bold"
+                              >
+                                {inlineBusy ? 'Đang tạo...' : 'Tạo đề trống & Gắn vào bài học'}
+                              </button>
+                            </div>
+                          )}
 
                           <div className="grid grid-cols-2 gap-3 text-xs">
                             <label className="flex items-center gap-2 font-semibold">

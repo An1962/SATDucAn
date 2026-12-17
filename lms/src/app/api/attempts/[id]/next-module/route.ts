@@ -28,7 +28,7 @@ export async function POST(
           exam: {
             include: {
               modules: {
-                include: { questions: { orderBy: { orderIndex: 'asc' } } },
+                include: { questions: { where: { isArchived: false }, orderBy: { orderIndex: 'asc' } } },
                 orderBy: { moduleIndex: 'asc' },
               },
             },

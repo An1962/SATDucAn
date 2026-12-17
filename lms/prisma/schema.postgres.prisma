@@ -102,24 +102,30 @@ model ExamModule {
 }
 
 model Question {
-  id              String  @id @default(cuid())
-  moduleId        String  @map("module_id")
-  orderIndex      Int     @default(0) @map("order_index")
-  externalId      String? @map("external_id")
-  type            String  @default("mcq") // mcq | spr
-  skill           String  @default("")
-  difficulty      String  @default("") // easy | medium | hard | ''
-  stimulusHtml    String  @default("") @map("stimulus_html")
-  stemHtml        String  @default("") @map("stem_html")
-  optionsJson     String  @default("{}") @map("options_json")
-  correctAnswer   String  @default("") @map("correct_answer")
-  explPassageHtml String  @default("") @map("expl_passage_html")
-  explAnswerHtml  String  @default("") @map("expl_answer_html")
+  id               String  @id @default(cuid())
+  moduleId         String  @map("module_id")
+  orderIndex       Int     @default(0) @map("order_index")
+  externalId       String? @map("external_id")
+  sourceQuestionId String? @map("source_question_id")
+  isArchived       Boolean @default(false) @map("is_archived")
+  type             String  @default("mcq") // mcq | spr
+  skill            String  @default("")
+  difficulty       String  @default("") // easy | medium | hard | ''
+  stimulusHtml     String  @default("") @map("stimulus_html")
+  stemHtml         String  @default("") @map("stem_html")
+  optionsJson      String  @default("{}") @map("options_json")
+  correctAnswer    String  @default("") @map("correct_answer")
+  explPassageHtml  String  @default("") @map("expl_passage_html")
+  explAnswerHtml   String  @default("") @map("expl_answer_html")
 
   module         ExamModule      @relation(fields: [moduleId], references: [id], onDelete: Cascade)
   attemptAnswers AttemptAnswer[]
   errorLogs      ErrorLog[]
 
+  @@index([moduleId, isArchived, orderIndex])
+  @@index([skill])
+  @@index([type])
+  @@index([difficulty])
   @@map("questions")
 }
 
