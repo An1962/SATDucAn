@@ -2,6 +2,7 @@
 
 import { useEffect, useRef } from 'react';
 import { useRouter } from 'next/navigation';
+import { WatermarkOverlay } from '@/components/WatermarkOverlay';
 
 export interface RunnerPayload {
   attemptId: string;
@@ -20,7 +21,13 @@ export interface RunnerPayload {
   savedAttempt: Record<string, unknown>;
 }
 
-export function ExamRunnerFrame({ payload }: { payload: RunnerPayload }) {
+export function ExamRunnerFrame({
+  payload,
+  watermarkText,
+}: {
+  payload: RunnerPayload;
+  watermarkText?: string;
+}) {
   const iframeRef = useRef<HTMLIFrameElement | null>(null);
   const router = useRouter();
 
@@ -92,11 +99,14 @@ export function ExamRunnerFrame({ payload }: { payload: RunnerPayload }) {
   }, [payload, router]);
 
   return (
-    <iframe
-      ref={iframeRef}
-      src="/runner/index.html?lms=1"
-      title="SAT Bluebook Runner"
-      className="w-full h-screen border-0 block"
-    />
+    <div className="relative w-full h-screen overflow-hidden">
+      <iframe
+        ref={iframeRef}
+        src="/runner/index.html?lms=1"
+        title="SAT Bluebook Runner"
+        className="w-full h-screen border-0 block"
+      />
+      {watermarkText && <WatermarkOverlay text={watermarkText} />}
+    </div>
   );
 }

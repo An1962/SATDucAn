@@ -8,17 +8,25 @@ export default function ExamRunnerPage() {
   const params = useParams<{ assignmentId: string }>();
   const router = useRouter();
   const [payload, setPayload] = useState<RunnerPayload | null>(null);
+  const [watermarkText, setWatermarkText] = useState('');
   const [error, setError] = useState('');
 
   useEffect(() => {
     async function startOrResume() {
-      const res = await fetch('/api/attempts', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ assignmentId: params.assignmentId }),
-      });
-      const data = await res.json();
-      if (!res.ok) {
+      const [meRes, attRes] = await Promise.all([
+        fetch('/api/auth/me'),
+        fetch('/api/attempts', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ assignmentId: params.assignmentId }),
+        }),
+      ]);
+      if (meRes.ok) {
+        const me = await meRes.json();
+        if (me.user) setWatermarkText(`${me.user.fullName} - ${me.user.email}`);
+      }
+      const data = await attRes.json();
+      if (!attRes.ok) {
         setError(data.error || 'Không thể mở bài thi.');
         return;
       }
@@ -51,5 +59,5 @@ export default function ExamRunnerPage() {
     );
   }
 
-  return <ExamRunnerFrame payload={payload} />;
+  return <ExamRunnerFrame payload={payload} watermarkText={watermarkText} />;
 }

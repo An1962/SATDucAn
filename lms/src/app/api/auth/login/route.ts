@@ -1,7 +1,12 @@
 import { NextRequest, NextResponse } from 'next/server';
 import bcrypt from 'bcryptjs';
 import { prisma } from '@/lib/db';
-import { SESSION_COOKIE_NAME, signSessionToken, UserRole } from '@/lib/auth';
+import {
+  createDeviceSession,
+  SESSION_COOKIE_NAME,
+  signSessionToken,
+  UserRole,
+} from '@/lib/auth';
 
 export async function POST(req: NextRequest) {
   try {
@@ -30,8 +35,24 @@ export async function POST(req: NextRequest) {
       role: user.role as UserRole,
     };
 
-    const token = await signSessionToken(sessionUser);
-    const res = NextResponse.json({ user: sessionUser });
+    const { token, jti } = await signSessionToken(sessionUser);
+    const deviceInfo = req.headers.get('user-agent') || 'Unknown Device';
+    const ipAddress = req.headers.get('x-forwarded-for') || null;
+    const { revokedOldestCount } = await createDeviceSession({
+      userId: user.id,
+      tokenId: jti,
+      deviceInfo,
+      ipAddress,
+    });
+
+    const res = NextResponse.json({
+      user: sessionUser,
+      revokedOldestCount,
+      notice:
+        revokedOldestCount > 0
+          ? `Tài khoản đã vượt quá giới hạn thiết bị đồng thời; đã tự động đăng xuất ${revokedOldestCount} phiên cũ nhất.`
+          : null,
+    });
     res.cookies.set(SESSION_COOKIE_NAME, token, {
       httpOnly: true,
       sameSite: 'lax',
