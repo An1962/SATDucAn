@@ -32,7 +32,12 @@ export function ExamRunnerFrame({
   const router = useRouter();
 
   useEffect(() => {
+    function reportFailure() {
+      iframeRef.current?.contentWindow?.postMessage({ type: 'SAT_LMS_SAVE_FAILED' }, window.location.origin);
+    }
+
     function handleMessage(event: MessageEvent) {
+      if (event.source !== iframeRef.current?.contentWindow || event.origin !== window.location.origin) return;
       const msg = event.data;
       if (!msg || typeof msg !== 'object') return;
 
@@ -45,7 +50,7 @@ export function ExamRunnerFrame({
               desmosApiKey: process.env.NEXT_PUBLIC_DESMOS_API_KEY || '',
             },
           },
-          '*',
+          window.location.origin,
         );
       } else if (msg.type === 'SAT_LMS_PROGRESS' && msg.payload) {
         fetch(`/api/attempts/${payload.attemptId}`, {
@@ -59,30 +64,36 @@ export function ExamRunnerFrame({
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify(msg.payload),
         })
-          .then((r) => r.json())
+          .then((r) => {
+            if (!r.ok) throw new Error('Không lưu được bài làm.');
+            return r.json();
+          })
           .then((data) => {
             if (data.runnerPayload) {
               iframeRef.current?.contentWindow?.postMessage(
                 { type: 'SAT_LMS_INIT', payload: data.runnerPayload },
-                '*',
+                window.location.origin,
               );
             }
           })
-          .catch(() => {});
+          .catch(reportFailure);
       } else if (msg.type === 'SAT_LMS_SUBMIT' && msg.payload) {
         fetch(`/api/attempts/${payload.attemptId}`, {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify(msg.payload),
         })
-          .then((r) => r.json())
+          .then((r) => {
+            if (!r.ok) throw new Error('Không lưu được bài làm.');
+            return r.json();
+          })
           .then((graded) => {
             iframeRef.current?.contentWindow?.postMessage(
               { type: 'SAT_LMS_GRADED', payload: graded },
-              '*',
+              window.location.origin,
             );
           })
-          .catch(() => {});
+          .catch(reportFailure);
       } else if (msg.type === 'SAT_LMS_EXIT') {
         if (msg.payload && payload.mode === 'exam') {
           fetch(`/api/attempts/${payload.attemptId}`, {

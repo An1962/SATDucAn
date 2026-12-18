@@ -2,6 +2,7 @@
 
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import Link from 'next/link';
+import { escapeHTML } from '@/lib/sat/sanitizer';
 import { MathContent } from '@/components/MathContent';
 import { QuestionBankModal } from '@/components/admin/QuestionBankModal';
 import {
@@ -212,7 +213,10 @@ export function ExamEditorClient({
       if (res.ok) {
         setStatus('Đã thay thế câu hỏi từ Ngân hàng (giữ nguyên vị trí & an toàn dữ liệu cũ).');
         setSwapTargetId(null);
-        loadExam();
+        await loadExam();
+      } else {
+        const data = await res.json().catch(() => ({}));
+        setStatus(data.error || 'Không thay thế được câu hỏi.');
       }
     } else {
       const res = await fetch(`/api/admin/exams/${examId}/questions`, {
@@ -567,7 +571,7 @@ export function ExamEditorClient({
                       </span>
                     )}
                     <span className="font-bold text-emerald-700">
-                      Đáp án: {q.correctAnswer || '—'}
+                      Đáp án: <MathContent className="inline" html={escapeHTML(q.correctAnswer || '—')} />
                     </span>
                   </div>
 
@@ -678,6 +682,7 @@ export function ExamEditorClient({
       <QuestionBankModal
         open={bankOpen}
         mode={bankMode}
+        excludeId={swapTargetId}
         onClose={() => {
           setBankOpen(false);
           setSwapTargetId(null);

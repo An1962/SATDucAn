@@ -48,13 +48,15 @@ export function EmailReportActions({
       } else {
         setStatusMsg(data.error || 'Không thể xem trước email.');
       }
+    } catch {
+      setStatusMsg('Không nhận được phản hồi. Kiểm tra lịch sử gửi trước khi thử lại.');
     } finally {
       setBusy(false);
     }
   }
 
   async function handleTestSend() {
-    const testEmail = prompt('Nhập email nhận thử báo cáo:', 'test-parent@gmail.com');
+    const testEmail = prompt('Nhập email nhận thử báo cáo:', '');
     if (!testEmail) return;
     setBusy(true);
     setStatusMsg('');
@@ -84,6 +86,8 @@ export function EmailReportActions({
       } else {
         setStatusMsg(data.error || 'Lỗi gửi thử.');
       }
+    } catch {
+      setStatusMsg('Không nhận được phản hồi. Kiểm tra lịch sử gửi trước khi thử lại.');
     } finally {
       setBusy(false);
     }
@@ -111,6 +115,8 @@ export function EmailReportActions({
       } else {
         setStatusMsg(data.error || 'Lỗi gửi hàng loạt.');
       }
+    } catch {
+      setStatusMsg('Không nhận được phản hồi. Kiểm tra lịch sử gửi trước khi thử lại.');
     } finally {
       setBusy(false);
     }

@@ -135,9 +135,9 @@ export async function PATCH(
   }
 
   const updated = await prisma.attempt.update({
-    where: { id },
+    where: { id, status: 'in_progress', currentModuleIndex: attempt.currentModuleIndex },
     data: {
-      elapsedSec: typeof body?.elapsedSec === 'number' ? Math.max(0, Math.floor(body.elapsedSec)) : attempt.elapsedSec,
+      elapsedSec: attempt.currentModuleIndex === 1 && typeof body?.elapsedSec === 'number' ? Math.max(0, Math.floor(body.elapsedSec)) : attempt.elapsedSec,
       tabSwitchCount:
         typeof body?.tabSwitchCount === 'number'
           ? Math.max(attempt.tabSwitchCount, Math.floor(body.tabSwitchCount))
@@ -190,6 +190,9 @@ export async function POST(
   }
 
   const body = await req.json();
+  if (attempt.status !== 'in_progress' || attempt.taskType !== 'webtest') {
+    return NextResponse.json({ error: 'Bài làm đã kết thúc hoặc không phải webtest.' }, { status: 409 });
+  }
   const userAnswers = (body?.userAnswers || {}) as Record<string, string>;
   const markedSet = new Set<string>(Array.isArray(body?.markedQuestions) ? body.markedQuestions : []);
   const elapsedSec = typeof body?.elapsedSec === 'number' ? Math.max(0, Math.floor(body.elapsedSec)) : attempt.elapsedSec;
@@ -232,15 +235,26 @@ export async function POST(
   // Combine with Module 1 if this is Module 2 of an Adaptive exam
   let totalRawCorrect = correct;
   let totalRawGradable = gradable;
+  const incorrectRows = answerRows.filter((row) => row.status === 'incorrect')
+    .map(({ questionId, userAnswer }) => ({ questionId, userAnswer }));
   if (attempt.currentModuleIndex === 2) {
     const m1Answers = await prisma.attemptAnswer.findMany({
       where: {
         attemptId: attempt.id,
         questionId: { notIn: questions.map((q) => q.id) },
       },
+      include: { question: { select: { type: true, correctAnswer: true } } },
     });
-    totalRawCorrect += m1Answers.filter((a) => a.isCorrect).length;
-    totalRawGradable += m1Answers.length;
+    for (const answer of m1Answers) {
+      const { type, correctAnswer } = answer.question;
+      const status = SatParser.grade({ type, correct: correctAnswer }, answer.userAnswer);
+      if (status !== 'ungraded') totalRawGradable++;
+      if (answer.isCorrect) totalRawCorrect++;
+      else if (status === 'incorrect') {
+        wrong++;
+        incorrectRows.push({ questionId: answer.questionId, userAnswer: answer.userAnswer });
+      } else if (status === 'unanswered') skipped++;
+    }
   }
 
   let scaledRw: number | null = null;
@@ -248,6 +262,9 @@ export async function POST(
   let totalScore: number | null = null;
   const isAdaptive = modules.some((m) => m.moduleIndex === 2);
 
+  if (isAdaptive && attempt.currentModuleIndex !== 2) {
+    return NextResponse.json({ error: 'Hãy hoàn thành Module 2 trước khi nộp.' }, { status: 409 });
+  }
   if (isAdaptive && totalRawGradable > 0) {
     const sec = (activeModule?.section === 'math' ? 'math' : 'rw') as SectionType;
     const tier = (attempt.module2Tier === 'hard' ? 'hard' : 'easy') as Module2Tier;
@@ -261,6 +278,9 @@ export async function POST(
     totalScore = scaled;
   }
 
+  const totalElapsed = attempt.currentModuleIndex === 2
+    ? attempt.elapsedSec + elapsedSec
+    : Math.max(attempt.elapsedSec, elapsedSec);
   const percent = totalRawGradable > 0 ? Math.round((totalRawCorrect / totalRawGradable) * 100) : null;
 
   await prisma.$transaction(async (tx) => {
@@ -282,7 +302,7 @@ export async function POST(
         })),
       });
 
-      const incorrectRows = answerRows.filter((r) => r.status === 'incorrect');
+
       if (incorrectRows.length > 0) {
         await Promise.all(
           incorrectRows.map((row) =>
@@ -311,11 +331,11 @@ export async function POST(
     }
 
     await tx.attempt.update({
-      where: { id: attempt.id },
+      where: { id: attempt.id, status: 'in_progress', currentModuleIndex: attempt.currentModuleIndex },
       data: {
         status: 'submitted',
         submittedAt: new Date(),
-        elapsedSec: attempt.elapsedSec + elapsedSec,
+        elapsedSec: totalElapsed,
         tabSwitchCount:
           typeof body?.tabSwitchCount === 'number'
             ? Math.max(attempt.tabSwitchCount, Math.floor(body.tabSwitchCount))
@@ -349,11 +369,11 @@ export async function POST(
       correct: totalRawCorrect,
       wrong,
       skipped,
-      total: questions.length,
+      total: totalRawGradable,
       gradable: totalRawGradable,
       percent,
       scaledScore: totalScore,
-      elapsedSec: attempt.elapsedSec + elapsedSec,
+      elapsedSec: totalElapsed,
       statuses,
       rawText:
         totalScore != null

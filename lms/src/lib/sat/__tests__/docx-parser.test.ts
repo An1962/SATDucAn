@@ -1,7 +1,9 @@
 import JSZip from 'jszip';
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { parseDocxBuffer } from '../docx-parser';
 import { SatParser } from '../parser';
+
+vi.mock('../media', () => ({ storeMediaBuffer: async () => ({ url: '/qa/figure.png' }) }));
 
 async function buildSampleDocx(): Promise<Buffer> {
   const zip = new JSZip();
@@ -45,6 +47,31 @@ async function buildSampleDocx(): Promise<Buffer> {
 }
 
 describe('DOCX Parser (OMML, Underlined Answer Key, // SPR, Tables & Solutions)', () => {
+  it('keeps long passages, inline underlining, tables, drawings and separate skill lines', async () => {
+    const zip = new JSZip();
+    const passage = 'A long passage about migration. '.repeat(120);
+    zip.file('word/_rels/document.xml.rels', '<Relationships><Relationship Id="r1" Target="media/chart.png"/></Relationships>');
+    zip.file('word/media/chart.png', Buffer.from([137, 80, 78, 71]));
+    zip.file('word/document.xml', [
+      '<w:document><w:body><w:p><w:r><w:t>Question 1: ' + passage + '</w:t></w:r>',
+      '<w:r><w:rPr><w:u/></w:rPr><w:t>migrate</w:t></w:r></w:p>',
+      '<w:tbl><w:tr><w:tc><w:p><w:r><w:t>Distance</w:t></w:r></w:p></w:tc></w:tr></w:tbl>',
+      '<w:p><w:r><w:drawing><a:blip r:embed="r1"/></w:drawing></w:r></w:p>',
+      '<w:p><w:r><w:t>Which word fits?</w:t></w:r></w:p>',
+      '<w:p><w:r><w:t>A. travel</w:t></w:r></w:p><w:p><w:r><w:t>Answer: A</w:t></w:r></w:p>',
+      '<w:p><w:r><w:t>Lời giải:</w:t></w:r></w:p><w:p><w:r><w:t>Câu 1:</w:t></w:r></w:p>',
+      '<w:p><w:r><w:t>[Phân loại] Words in Context</w:t></w:r></w:p></w:body></w:document>',
+    ].join(''));
+    const result = await parseDocxBuffer(await zip.generateAsync({ type: 'nodebuffer' }));
+    const [question] = result.questions;
+    expect(question).toMatchObject({ type: 'mcq', correct: 'A', skill: 'Words in Context' });
+    expect(question.stimulus).toContain(passage.trim());
+    expect(question.stimulus).toContain('<u>migrate</u>');
+    expect(question.stimulus).toContain('<table');
+    expect(question.stimulus).toContain('/qa/figure.png');
+    expect(question.stem).toContain('Which word fits?');
+  });
+
   it('parses MCQ with underlined answer letter, OMML fraction, SPR with //, and Lời giải section', async () => {
     const buf = await buildSampleDocx();
     const res = await parseDocxBuffer(buf);

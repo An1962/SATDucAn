@@ -27,7 +27,10 @@ export async function createParentReportRecord(params: {
     orderBy: { createdAt: 'asc' },
   });
 
-  const completedAssignments = assignments.filter((a) => a.attempts.length > 0).length;
+  const completedAssignments = assignments.filter((a) => {
+    const latest = a.attempts[0];
+    return latest && (a.taskType !== 'manual_task' || latest.manualScore !== 0);
+  }).length;
   const homeworkRatePercent =
     assignments.length > 0 ? Math.round((completedAssignments / assignments.length) * 100) : 100;
 

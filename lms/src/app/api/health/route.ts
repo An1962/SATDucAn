@@ -4,7 +4,7 @@ import { prisma } from '@/lib/db';
 export async function GET() {
   try {
     await prisma.$queryRaw`SELECT 1`;
-    return NextResponse.json({ ok: true, db: 'connected', ts: new Date().toISOString() });
+    return NextResponse.json({ ok: true, db: 'connected' });
   } catch (err) {
     return NextResponse.json(
       { ok: false, error: err instanceof Error ? err.message : 'db_error' },

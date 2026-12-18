@@ -12,6 +12,7 @@
   var isExpanded = false;
 
   window.addEventListener('message', function (event) {
+    if (event.source !== window.parent || event.origin !== location.origin) return;
     var msg = event.data;
     if (msg && msg.type === 'SAT_LMS_INIT' && msg.payload) {
       if (msg.payload.desmosApiKey) {
@@ -20,6 +21,10 @@
       if (typeof msg.payload.enableDesmos === 'boolean') {
         enableDesmos = msg.payload.enableDesmos;
         if (!enableDesmos) activeCalcTab = 'dacalc';
+        if (uiInjected) {
+          document.getElementById('da-tab-desmos').hidden = !enableDesmos;
+          switchCalcMode(activeCalcTab);
+        }
       }
       // Show brief Bluebook transition notice when entering Module 2
       if (msg.payload.moduleIndex === 2) {
@@ -39,7 +44,7 @@
       '<div style="color:#FFD700;font-size:12px;font-weight:800;letter-spacing:1.5px;text-transform:uppercase;">Module 1 Hoàn Tất</div>' +
       '<h2 style="font-size:24px;font-weight:900;margin:8px 0;">Đang chuyển sang Module 2 (Adaptive)</h2>' +
       '<p style="font-size:14px;color:#dbeafe;max-width:420px;margin-bottom:20px;">' +
-      (title || 'Hệ thống đã tự động định tuyến độ khó phù hợp.') +
+      'Hệ thống đã tự động định tuyến độ khó phù hợp.' +
       '</p>' +
       '<button type="button" id="da-start-m2-btn" style="background:#FFD700;color:#003366;font-weight:900;padding:10px 24px;border-radius:999px;border:none;cursor:pointer;font-size:14px;">Bắt đầu Module 2 →</button>';
     document.body.appendChild(banner);
@@ -131,6 +136,7 @@
     daCalcEl.style.height = 'calc(100% - 78px)';
     daCalcEl.style.overflow = 'auto';
 
+    document.getElementById('da-tab-desmos').hidden = !enableDesmos;
     document.getElementById('da-tab-desmos').onclick = function () {
       switchCalcMode('desmos');
     };

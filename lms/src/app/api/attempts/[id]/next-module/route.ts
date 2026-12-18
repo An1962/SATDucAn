@@ -45,6 +45,9 @@ export async function POST(
     return NextResponse.json({ error: 'Không có quyền.' }, { status: 403 });
   }
 
+  if (attempt.status !== 'in_progress' || attempt.currentModuleIndex !== 1) {
+    return NextResponse.json({ error: 'Module 1 đã kết thúc.' }, { status: 409 });
+  }
   const modules = attempt.assignment.exam?.modules || [];
   const m1 = modules.find((m) => m.moduleIndex === 1);
   if (!m1) {
@@ -81,6 +84,10 @@ export async function POST(
     return NextResponse.json({ error: 'Đề này không có Module 2.' }, { status: 400 });
   }
 
+  const trackTabSwitch = attempt.assignment.trackTabSwitch || !!attempt.assignment.exam?.trackTabSwitch;
+  const tabSwitchCount = trackTabSwitch && Number.isSafeInteger(body.tabSwitchCount)
+    ? Math.max(attempt.tabSwitchCount, body.tabSwitchCount)
+    : attempt.tabSwitchCount;
   const timeLimitSec = (m2.timeLimitMin || 32) * 60;
   const nextState = {
     currentQIndex: 0,
@@ -102,11 +109,12 @@ export async function POST(
       await tx.attemptAnswer.createMany({ data: answerRows });
     }
     await tx.attempt.update({
-      where: { id: attempt.id },
+      where: { id: attempt.id, status: 'in_progress', currentModuleIndex: 1 },
       data: {
         currentModuleIndex: 2,
         module2Tier: tier,
-        elapsedSec: attempt.elapsedSec + (Number(body?.elapsedSec) || 0),
+        tabSwitchCount,
+        elapsedSec: Math.max(attempt.elapsedSec, Math.floor(Number(body?.elapsedSec) || 0)),
         stateJson: JSON.stringify(nextState),
       },
     });
@@ -121,6 +129,9 @@ export async function POST(
       assignmentId: attempt.assignmentId,
       answerPolicy: attempt.assignment.answerPolicy,
       mode: 'exam',
+      trackTabSwitch,
+      tabSwitchCount,
+      enableDesmos: attempt.assignment.enableDesmos && (attempt.assignment.exam?.enableDesmos ?? true),
       moduleIndex: 2,
       hasNextModule: false,
       config: {

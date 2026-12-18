@@ -31,6 +31,7 @@ interface ScoreCell {
   rawTotal: number;
   totalScore: number | null;
   manualScore: number | null;
+  dirty?: boolean;
   taFeedback: string;
 }
 
@@ -54,16 +55,16 @@ export function GradebookClient({ classId }: { classId: string }) {
       .then((d) => setClasses(d.classes || []));
   }, []);
 
-  async function loadGradebook(sessionParam?: string) {
+  async function loadGradebook(sessionParam?: string, keepDraft = false) {
     const qs = sessionParam && sessionParam !== 'new' ? `?sessionId=${sessionParam}` : '';
     const res = await fetch(`/api/classes/${classId}/gradebook${qs}`);
-    if (!res.ok) return;
+    if (!res.ok) throw new Error('Không tải được bảng điểm.');
     const data = await res.json();
     setClassInfo(data.classInfo);
     setSessions(data.sessions || []);
     setStudents(data.students || []);
     setAssignments(data.assignments || []);
-    if (!sessionParam && data.activeSessionId) {
+    if (data.activeSessionId) {
       setSelectedSessionId(data.activeSessionId);
     }
 
@@ -72,35 +73,23 @@ export function GradebookClient({ classId }: { classId: string }) {
       attInit[s.id] = data.attendanceMap?.[s.id] || { status: 'present', note: '' };
     }
     setAttendanceDraft(attInit);
-    setScoresDraft(data.scoresMap || {});
+    if (!keepDraft) setScoresDraft(data.scoresMap || {});
+    else setScoresDraft((prev) => {
+      const scores = data.scoresMap || {};
+      for (const student of data.students) {
+        for (const assignment of data.assignments) {
+          const draft = prev[student.id]?.[assignment.id];
+          if (draft?.dirty) scores[student.id][assignment.id] = draft;
+        }
+      }
+      return scores;
+    });
   }
 
   useEffect(() => {
-    loadGradebook();
+    loadGradebook().catch((err) => setStatusMsg(err.message));
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [classId]);
-
-  function toggleQuickManual(studentId: string, assignmentId: string) {
-    setScoresDraft((prev) => {
-      const cur = prev[studentId]?.[assignmentId] || {
-        attemptId: null,
-        status: 'not_started',
-        rawCorrect: 0,
-        rawTotal: 0,
-        totalScore: null,
-        manualScore: null,
-        taFeedback: '',
-      };
-      const nextScore = cur.manualScore === 10 ? 0 : 10;
-      return {
-        ...prev,
-        [studentId]: {
-          ...prev[studentId],
-          [assignmentId]: { ...cur, manualScore: nextScore, status: 'graded' },
-        },
-      };
-    });
-  }
 
   function updateManualCell(
     studentId: string,
@@ -121,7 +110,7 @@ export function GradebookClient({ classId }: { classId: string }) {
         ...prev,
         [studentId]: {
           ...prev[studentId],
-          [assignmentId]: { ...cur, ...patch },
+          [assignmentId]: { ...cur, ...patch, dirty: true },
         },
       };
     });
@@ -149,7 +138,11 @@ export function GradebookClient({ classId }: { classId: string }) {
         for (const a of assignments) {
           if (a.taskType !== 'manual_task') continue;
           const cell = scoresDraft[s.id]?.[a.id];
-          if (!cell) continue;
+          if (!cell?.dirty) continue;
+          if (cell.manualScore != null && (cell.manualScore < 0 || cell.manualScore > 10)) {
+            setStatusMsg('Điểm phải nằm trong khoảng 0 đến 10.');
+            return;
+          }
           if (cell.manualScore != null || cell.taFeedback || cell.attemptId) {
             manualUpdates.push({
               studentId: s.id,
@@ -175,10 +168,13 @@ export function GradebookClient({ classId }: { classId: string }) {
       const data = await res.json();
       if (res.ok) {
         setStatusMsg('Đã lưu toàn bộ bảng điểm & điểm danh!');
-        loadGradebook(data.sessionId || selectedSessionId);
+        setSelectedSessionId(data.sessionId || selectedSessionId);
+        await loadGradebook(data.sessionId || selectedSessionId);
       } else {
         setStatusMsg(data.error || 'Lỗi lưu bảng điểm.');
       }
+    } catch {
+      setStatusMsg('Mất kết nối. Vui lòng tải lại để kiểm tra bảng điểm.');
     } finally {
       setSaving(false);
     }
@@ -198,6 +194,7 @@ export function GradebookClient({ classId }: { classId: string }) {
 
         <div className="flex items-center gap-2">
           <select
+            disabled={saving}
             value={classId}
             onChange={(e) => router.push(`/ta/gradebook/${e.target.value}`)}
             className="px-3 py-2 border border-slate-300 rounded-lg text-sm bg-white font-semibold"
@@ -211,7 +208,7 @@ export function GradebookClient({ classId }: { classId: string }) {
 
           <button
             onClick={handleSaveAll}
-            disabled={saving}
+            disabled={saving || !students.length}
             className="px-5 py-2.5 rounded-lg bg-[#003366] hover:bg-[#004488] text-[#FFD700] font-black text-sm shadow cursor-pointer disabled:opacity-50"
           >
             {saving ? 'Đang lưu...' : 'Lưu toàn bộ bảng điểm'}
@@ -230,10 +227,16 @@ export function GradebookClient({ classId }: { classId: string }) {
         <div className="flex flex-wrap items-center gap-2">
           <span className="text-xs font-bold text-slate-600 uppercase">Buổi học:</span>
           <select
+            disabled={saving}
             value={selectedSessionId}
             onChange={(e) => {
-              setSelectedSessionId(e.target.value);
-              if (e.target.value !== 'new') loadGradebook(e.target.value);
+              if (e.target.value === 'new') {
+                setSelectedSessionId('new');
+                setAttendanceDraft({});
+              } else {
+                setSaving(true);
+                loadGradebook(e.target.value, true).catch((err) => setStatusMsg(err.message)).finally(() => setSaving(false));
+              }
             }}
             className="px-3 py-1.5 border border-slate-300 rounded-lg text-xs bg-white font-semibold"
           >
@@ -259,6 +262,7 @@ export function GradebookClient({ classId }: { classId: string }) {
 
       {/* Matrix Table */}
       <div className="bg-white rounded-xl border border-slate-200 shadow-sm overflow-x-auto">
+        <fieldset disabled={saving}>
         <table className="w-full text-xs text-left border-collapse">
           <thead>
             <tr className="bg-[#003366] text-white">
@@ -278,6 +282,9 @@ export function GradebookClient({ classId }: { classId: string }) {
             </tr>
           </thead>
           <tbody>
+            {classInfo && !students.length && (
+              <tr><td className="p-4" colSpan={3 + assignments.length}>Lớp chưa có học sinh.</td></tr>
+            )}
             {students.map((stu, idx) => (
               <tr key={stu.id} className={idx % 2 === 0 ? 'bg-white' : 'bg-slate-50'}>
                 <td className="p-3 border-t border-r border-slate-200 sticky left-0 bg-inherit font-bold text-slate-900">
@@ -320,7 +327,7 @@ export function GradebookClient({ classId }: { classId: string }) {
                 {assignments.map((a) => {
                   const cell = scoresDraft[stu.id]?.[a.id];
                   if (a.taskType === 'webtest') {
-                    const hasScore = cell && cell.rawTotal > 0;
+                    const hasScore = cell && ['submitted', 'graded'].includes(cell.status);
                     return (
                       <td key={a.id} className="p-2.5 border-t border-r border-slate-200">
                         {hasScore ? (
@@ -338,23 +345,20 @@ export function GradebookClient({ classId }: { classId: string }) {
                     );
                   }
 
-                  const isTen = cell?.manualScore === 10;
                   return (
                     <td key={a.id} className="p-2 border-t border-r border-slate-200 space-y-1">
                       <div className="flex items-center gap-1">
-                        <button
-                          type="button"
-                          onClick={() => toggleQuickManual(stu.id, a.id)}
-                          className={`px-2 py-1 rounded font-bold cursor-pointer ${
-                            isTen
-                              ? 'bg-emerald-100 text-emerald-800 border border-emerald-300'
-                              : cell?.manualScore === 0
-                              ? 'bg-red-100 text-red-700 border border-red-300'
-                              : 'bg-slate-100 text-slate-700 border border-slate-300'
-                          }`}
-                        >
-                          {isTen ? 'Đã nộp (10)' : cell?.manualScore === 0 ? 'Chưa nộp (0)' : 'Chấm 10đ'}
-                        </button>
+                        {[10, 0].map((score) => (
+                          <button
+                            key={score}
+                            type="button"
+                            aria-pressed={cell?.manualScore === score}
+                            onClick={() => updateManualCell(stu.id, a.id, { manualScore: score })}
+                            className="px-2 py-1 rounded border font-bold whitespace-nowrap aria-pressed:bg-blue-900 aria-pressed:text-white"
+                          >
+                            {score === 10 ? 'Đã nộp (10)' : 'Chưa nộp (0)'}
+                          </button>
+                        ))}
                         <input
                           type="number"
                           min={0}
@@ -385,6 +389,7 @@ export function GradebookClient({ classId }: { classId: string }) {
             ))}
           </tbody>
         </table>
+        </fieldset>
       </div>
     </div>
   );

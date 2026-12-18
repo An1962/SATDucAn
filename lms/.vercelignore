@@ -1,0 +1,8 @@
+.env*
+*.db
+prisma/*.db*
+uploads/
+test-results/
+playwright-report/
+node_modules/
+.next/

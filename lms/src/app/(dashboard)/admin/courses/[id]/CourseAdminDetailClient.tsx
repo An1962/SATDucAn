@@ -192,7 +192,7 @@ export function CourseAdminDetailClient({ courseId }: { courseId: string }) {
         const d = await res.json();
         if (res.ok && d.exam) {
           setAllExams((prev) => [{ id: d.exam.id, title: d.exam.title, section: d.exam.section }, ...prev]);
-          setEditingLesson({ ...editingLesson, examId: d.exam.id });
+          if (!(await saveLesson({ ...editingLesson, examId: d.exam.id }))) return;
           setExamSourceMode('existing');
           setStatusMsg(`Đã tải đề Word "${d.exam.title}" và gắn thẳng vào bài học!`);
         } else {
@@ -202,7 +202,7 @@ export function CourseAdminDetailClient({ courseId }: { courseId: string }) {
         const content = await file.text();
         const parsed = JSON.parse(content);
         const list = Array.isArray(parsed) ? parsed : parsed?.questions || [];
-        setInlineStagedJson(parsed);
+        setInlineStagedJson(Array.isArray(parsed) ? { questions: parsed } : parsed);
         setInlinePreviewQs(list.slice(0, 8));
         setStatusMsg(`Đã đọc ${list.length} câu từ JSON. Bấm "Tạo & Gắn đề vào bài học" để lưu.`);
       }
@@ -221,7 +221,9 @@ export function CourseAdminDetailClient({ courseId }: { courseId: string }) {
       const payload = inlineStagedJson
         ? {
             mode: 'json',
-            bank: { ...inlineStagedJson, title: inlineExamTitle.trim() || editingLesson.title },
+            bank: inlineStagedJson,
+            title: inlineExamTitle.trim() || editingLesson.title,
+            section: inlineExamSection,
             enableDesmos: editingLesson.enableDesmos,
             trackTabSwitch: editingLesson.trackTabSwitch,
           }
@@ -229,7 +231,7 @@ export function CourseAdminDetailClient({ courseId }: { courseId: string }) {
             mode: 'text',
             title: inlineExamTitle.trim() || editingLesson.title,
             section: inlineExamSection === 'rw' ? 'rw' : 'math',
-            text: inlineTextSource,
+            source: inlineTextSource,
             enableDesmos: editingLesson.enableDesmos,
             trackTabSwitch: editingLesson.trackTabSwitch,
           };
@@ -241,7 +243,7 @@ export function CourseAdminDetailClient({ courseId }: { courseId: string }) {
       const d = await res.json();
       if (res.ok && d.exam) {
         setAllExams((prev) => [{ id: d.exam.id, title: d.exam.title, section: d.exam.section }, ...prev]);
-        setEditingLesson({ ...editingLesson, examId: d.exam.id });
+        if (!(await saveLesson({ ...editingLesson, examId: d.exam.id }))) return;
         setInlineStagedJson(null);
         setInlineTextSource('');
         setInlinePreviewQs([]);
@@ -273,10 +275,14 @@ export function CourseAdminDetailClient({ courseId }: { courseId: string }) {
       const d = await res.json();
       if (res.ok && d.exam) {
         setAllExams((prev) => [{ id: d.exam.id, title: d.exam.title, section: d.exam.section }, ...prev]);
-        setEditingLesson({ ...editingLesson, examId: d.exam.id });
+        if (!(await saveLesson({ ...editingLesson, examId: d.exam.id }))) return;
         setExamSourceMode('existing');
         setStatusMsg(`Đã tạo đề trống "${d.exam.title}". Bấm "Chỉnh sửa nội dung đề thi" để thêm câu!`);
+      } else {
+        setStatusMsg(d.error || 'Không tạo được đề.');
       }
+    } catch {
+      setStatusMsg('Không thể tạo hoặc gắn đề. Vui lòng kiểm tra lại bài học.');
     } finally {
       setInlineBusy(false);
     }
@@ -318,20 +324,29 @@ export function CourseAdminDetailClient({ courseId }: { courseId: string }) {
 
   async function handleSaveLesson(e: React.FormEvent) {
     e.preventDefault();
-    if (!editingLesson) return;
+    if (editingLesson) await saveLesson(editingLesson);
+  }
+
+  async function saveLesson(lesson: NonNullable<typeof editingLesson>) {
+    setEditingLesson(lesson);
     const res = await fetch('/api/admin/courses', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({
         action: 'update_lesson',
-        lessonId: editingLesson.id,
-        ...editingLesson,
+        lessonId: lesson.id,
+        ...lesson,
       }),
     });
-    if (res.ok) {
-      setStatusMsg('Đã lưu cấu hình bài giảng!');
-      loadDetail();
+    const data = await res.json();
+    if (!res.ok) {
+      setStatusMsg(data.error || 'Chưa lưu được bài giảng. Hãy thử Lưu bài giảng.');
+      return false;
     }
+    setEditingLesson(data.lesson);
+    setStatusMsg('Đã lưu cấu hình bài giảng!');
+    await loadDetail();
+    return true;
   }
 
   async function handlePdfUpload(e: React.ChangeEvent<HTMLInputElement>) {
@@ -678,7 +693,15 @@ export function CourseAdminDetailClient({ courseId }: { courseId: string }) {
                                 ? 'bg-[#003366] text-white border-[#003366]'
                                 : 'bg-white border-slate-200 hover:bg-blue-50'
                             }`}
-                            onClick={() => setEditingLesson(l)}
+                            onClick={() => {
+                              if (inlineBusy) return;
+                              setExamSourceMode('existing');
+                              setInlineExamTitle('');
+                              setInlineTextSource('');
+                              setInlineStagedJson(null);
+                              setInlinePreviewQs([]);
+                              setEditingLesson(l);
+                            }}
                           >
                             <span className="truncate pr-2">{l.title}</span>
                             <div className="flex items-center gap-1 shrink-0" onClick={(e) => e.stopPropagation()}>

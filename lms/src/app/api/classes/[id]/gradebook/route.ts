@@ -27,7 +27,11 @@ export async function GET(
       assignments: {
         include: {
           attempts: {
-            orderBy: { submittedAt: 'desc' },
+            orderBy: [{ submittedAt: { sort: 'desc', nulls: 'last' } }, { startedAt: 'desc' }],
+            select: {
+              id: true, studentId: true, status: true, rawCorrect: true, rawTotal: true,
+              totalScore: true, manualScore: true, taFeedback: true,
+            },
           },
         },
         orderBy: { createdAt: 'asc' },
@@ -71,10 +75,14 @@ export async function GET(
     >
   > = {};
 
-  for (const m of cls.members) {
-    scoresMap[m.user.id] = {};
-    for (const a of cls.assignments) {
-      const latest = a.attempts.find((att) => att.studentId === m.user.id);
+  for (const m of cls.members) scoresMap[m.user.id] = {};
+  for (const a of cls.assignments) {
+    const latestByStudent = new Map<string, (typeof a.attempts)[number]>();
+    for (const attempt of a.attempts) {
+      if (!latestByStudent.has(attempt.studentId)) latestByStudent.set(attempt.studentId, attempt);
+    }
+    for (const m of cls.members) {
+      const latest = latestByStudent.get(m.user.id);
       scoresMap[m.user.id][a.id] = latest
         ? {
             attemptId: latest.id,
@@ -139,7 +147,37 @@ export async function POST(
     const attendanceEntries = Array.isArray(body?.attendance) ? body.attendance : [];
     const manualUpdates = Array.isArray(body?.manualUpdates) ? body.manualUpdates : [];
 
-    await prisma.$transaction(async (tx) => {
+    const saved = await prisma.$transaction(async (tx) => {
+      const members = await tx.classMember.findMany({
+        where: { classId, memberRole: 'student' }, select: { userId: true },
+      });
+      const students = new Set(members.map((m) => m.userId));
+      if (attendanceEntries.some((entry: { studentId: string }) => !students.has(entry?.studentId))) return false;
+      if (sessionId && sessionId !== 'new' && !(await tx.studySession.findFirst({ where: { id: sessionId, classId } }))) return false;
+      const tasks = await tx.assignment.findMany({
+        where: { classId, taskType: 'manual_task' },
+        select: {
+          id: true,
+          attempts: {
+            select: { id: true, studentId: true },
+            orderBy: [{ submittedAt: { sort: 'desc', nulls: 'last' } }, { startedAt: 'desc' }],
+          },
+        },
+      });
+      const latest = new Map(tasks.map((task) => [
+        task.id, new Map(task.attempts.reverse().map((a) => [a.studentId, a.id])),
+      ]));
+      const seen = new Set<string>();
+      for (const update of manualUpdates) {
+        const attempts = latest.get(update?.assignmentId);
+        if (!attempts || !students.has(update.studentId)) return false;
+        const key = JSON.stringify([update.assignmentId, update.studentId]);
+        if (seen.has(key) || (update.attemptId || undefined) !== attempts.get(update.studentId)) return false;
+        seen.add(key);
+        const score = update.manualScore;
+        if (score != null && score !== '' && (!Number.isFinite(Number(score)) || score < 0 || score > 10)) return false;
+      }
+
       // 1. Save or create study session & batch attendance records (2 queries instead of N)
       if (attendanceEntries.length > 0) {
         if (!sessionId || sessionId === 'new') {
@@ -191,7 +229,7 @@ export async function POST(
         const studentId = String(upd.studentId);
         const assignmentId = String(upd.assignmentId);
         const manualScore =
-          upd.manualScore === null || upd.manualScore === ''
+          upd.manualScore == null || upd.manualScore === ''
             ? null
             : Math.max(0, Math.min(10, Number(upd.manualScore)));
         const taFeedback = upd.taFeedback != null ? String(upd.taFeedback) : null;
@@ -204,7 +242,7 @@ export async function POST(
             assignmentId,
             studentId,
             taskType: 'manual_task',
-            status: 'graded',
+            status: manualScore != null ? 'graded' : 'submitted',
             submittedAt: new Date(),
             manualScore,
             taFeedback,
@@ -229,8 +267,10 @@ export async function POST(
       if (toCreate.length > 0) {
         await tx.attempt.createMany({ data: toCreate });
       }
-    });
+      return true;
+    }, { isolationLevel: 'Serializable', timeout: 30000 });
 
+    if (!saved) return NextResponse.json({ error: 'Dữ liệu không hợp lệ hoặc đã thay đổi. Hãy tải lại bảng điểm.' }, { status: 409 });
     return NextResponse.json({ ok: true, sessionId });
   } catch (err) {
     console.error('Save gradebook error:', err);

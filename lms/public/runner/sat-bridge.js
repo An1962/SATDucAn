@@ -14,6 +14,7 @@
     hasNextModule: false,
     trackTabSwitch: false,
     tabSwitchCount: 0,
+    submitting: false,
     syncTimer: null,
     lastSnapshot: null,
   };
@@ -71,6 +72,7 @@
   }
 
   function applyPayload(payload) {
+    bridgeState.submitting = false;
     bridgeState.attemptId = payload.attemptId;
     bridgeState.assignmentId = payload.assignmentId;
     bridgeState.answerPolicy = payload.answerPolicy || 'immediate';
@@ -155,9 +157,12 @@
     // Intercept submitExam to advance to Module 2 (if Adaptive) or grade on server
     var origSubmit = window.submitExam;
     window.submitExam = function () {
+      if (!bridgeState.initialized || bridgeState.submitting || bridgeState.isReview) return;
+      bridgeState.submitting = true;
       if (typeof timerInterval !== 'undefined' && timerInterval) {
         clearInterval(timerInterval);
       }
+      clearTimeout(bridgeState.syncTimer);
       var snap = collectSnapshot();
       if (bridgeState.hasNextModule && !bridgeState.isReview) {
         window.parent.postMessage({ type: 'SAT_LMS_NEXT_MODULE', payload: snap }, '*');
@@ -172,11 +177,20 @@
   }
 
   window.addEventListener('message', function (event) {
+    if (event.source !== window.parent || event.origin !== location.origin) return;
     var msg = event.data;
     if (!msg || typeof msg !== 'object') return;
+    if (msg.type === 'SAT_LMS_SAVE_FAILED') {
+      bridgeState.submitting = false;
+      alert('Chưa xác nhận được kết quả. Kiểm tra kết nối và thử nộp lại.');
+      if (timeLeft > 0 && typeof startTimer === 'function') startTimer();
+      return;
+    }
     if (msg.type === 'SAT_LMS_INIT' && msg.payload) {
       applyPayload(msg.payload);
     } else if (msg.type === 'SAT_LMS_GRADED' && msg.payload) {
+      bridgeState.initialized = false;
+      clearTimeout(bridgeState.syncTimer);
       // Server returned graded questions/explanations (if allowed) & summary
       if (Array.isArray(msg.payload.questions)) {
         questions = msg.payload.questions;
@@ -192,7 +206,7 @@
           if (el) el.innerText = String(val);
         };
         setTxt('res-test-info', (testConfig.section === 'math' ? 'Toán học' : 'Đọc & Viết') + ' — ' + testConfig.title);
-        setTxt('score-display', s.percent != null ? s.percent + '%' : 'Đã nộp');
+        setTxt('score-display', s.scaledScore != null ? s.scaledScore + '/800' : s.percent != null ? s.percent + '%' : 'Đã nộp');
         setTxt('score-raw-display', s.rawText || (s.correct + ' / ' + s.total + ' câu đúng'));
         setTxt('res-correct-num', s.correct ?? 0);
         setTxt('res-wrong-num', s.wrong ?? 0);

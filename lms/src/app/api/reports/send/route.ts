@@ -26,6 +26,9 @@ export async function POST(req: NextRequest) {
           })
         : null;
 
+      if (reportId && !reportRecord) {
+        return NextResponse.json({ error: 'Báo cáo không tồn tại.' }, { status: 404 });
+      }
       if (!reportRecord) {
         const classId = String(body?.classId || '').trim();
         let studentId = String(body?.studentId || '').trim();
@@ -41,6 +44,8 @@ export async function POST(req: NextRequest) {
           }
           studentId = firstStu.userId;
         }
+        const member = await prisma.classMember.findFirst({ where: { classId, userId: studentId, memberRole: 'student' } });
+        if (!member) return NextResponse.json({ error: 'Học sinh không thuộc lớp.' }, { status: 400 });
         const created = await createParentReportRecord({
           classId,
           studentId,

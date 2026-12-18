@@ -3,6 +3,7 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
+import { escapeHTML } from '@/lib/sat/sanitizer';
 import { MathContent } from '@/components/MathContent';
 import { SatParser } from '@/lib/sat/parser';
 import { BankQuestionItem } from '@/components/admin/QuestionBankModal';
@@ -821,7 +822,7 @@ export function AdminExamsClient() {
                         </span>
                       )}
                       <span className="ml-auto font-bold text-emerald-700">
-                        Đáp án: {item.correctAnswer || '—'}
+                        Đáp án: <MathContent className="inline" html={escapeHTML(item.correctAnswer || '—')} />
                       </span>
                     </div>
 
@@ -978,7 +979,7 @@ export function AdminExamsClient() {
               {presentReveal && (
                 <div className="p-4 rounded-xl bg-blue-50 border border-blue-200 space-y-2 text-xs">
                   <div className="font-black text-[#003366] text-sm">
-                    Đáp án đúng: {presentItem.correctAnswer || '—'}
+                    Đáp án đúng: <MathContent className="inline" html={escapeHTML(presentItem.correctAnswer || '—')} />
                   </div>
                   {presentItem.explPassageHtml && <MathContent html={presentItem.explPassageHtml} />}
                   {presentItem.explAnswerHtml ? (
@@ -1012,7 +1013,7 @@ export function AdminExamsClient() {
               {previewExamQuestions.map((pq, idx) => (
                 <div key={pq.id} className="p-3.5 rounded-xl bg-slate-50 border border-slate-200 space-y-1.5">
                   <div className="font-bold text-[#003366]">
-                    Câu {idx + 1} ({pq.type.toUpperCase()}) — Đáp án: {pq.correctAnswer || '—'}
+                    Câu {idx + 1} ({pq.type.toUpperCase()}) — Đáp án: <MathContent className="inline" html={escapeHTML(pq.correctAnswer || '—')} />
                   </div>
                   {pq.stimulusHtml && <MathContent html={pq.stimulusHtml} />}
                   <MathContent className="font-semibold" html={pq.stemHtml} />

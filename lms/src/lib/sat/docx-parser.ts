@@ -549,7 +549,7 @@ export async function parseDocxBuffer(buffer: Buffer): Promise<DocxParseResult> 
       if (blk.kind === 'p') {
         const am = ANSWER_RE.exec(blk.plainText);
         if (am) {
-          currentQ.type = 'spr';
+          if (!currentQ._hasOptions) currentQ.type = 'spr';
           currentQ.correct = am[1].trim();
           continue;
         }
@@ -559,7 +559,9 @@ export async function parseDocxBuffer(buffer: Buffer): Promise<DocxParseResult> 
           const letter = om[1] as 'A' | 'B' | 'C' | 'D';
           currentQ.type = 'mcq';
           currentQ._hasOptions = true;
-          const optHtml = blk.html.replace(
+          const optHtml = blk.html
+            .replace(/^<p><u>([A-D][.):]?)<\/u>/, '<p>$1')
+            .replace(
             /^(<p>(?:\s*<[^>]+>)*\s*)[A-D]\s*[.):]\s*(?:<\/u>\s*)?/u,
             '$1',
           );
@@ -594,7 +596,9 @@ export async function parseDocxBuffer(buffer: Buffer): Promise<DocxParseResult> 
       }
 
       if (currentSolQ) {
-        currentSolQ.explAnswer += blk.html;
+        const skill = SKILL_RE.exec(blk.plainText);
+        if (skill) currentSolQ.skill = skill[1].trim().slice(0, 80);
+        else currentSolQ.explAnswer += blk.html;
       }
     }
   }

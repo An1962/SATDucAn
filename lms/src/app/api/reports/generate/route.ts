@@ -1,8 +1,7 @@
-import crypto from 'crypto';
+import { createParentReportRecord } from '@/lib/sat/report-builder';
 import { NextRequest, NextResponse } from 'next/server';
 import { prisma } from '@/lib/db';
 import { requireRole } from '@/lib/auth';
-import { calculateAttendanceRate, extractTopWeakSkills } from '@/lib/sat/analytics';
 
 export async function GET(req: NextRequest) {
   const auth = await requireRole(['admin', 'ta']);
@@ -38,85 +37,9 @@ export async function POST(req: NextRequest) {
       return NextResponse.json({ error: 'Thiếu lớp học hoặc học sinh.' }, { status: 400 });
     }
 
-    // 1. Attendance summary
-    const attendanceRecords = await prisma.attendanceRecord.findMany({
-      where: {
-        studentId,
-        session: { classId },
-      },
-    });
-    const attendance = calculateAttendanceRate(attendanceRecords.map((r) => r.status));
-
-    // 2. Assignments & Attempts summary
-    const assignments = await prisma.assignment.findMany({
-      where: { classId },
-      include: {
-        attempts: {
-          where: { studentId, status: { in: ['submitted', 'graded'] } },
-          orderBy: { submittedAt: 'desc' },
-        },
-      },
-    });
-
-    const completedAssignments = assignments.filter((a) => a.attempts.length > 0).length;
-    const homeworkRatePercent =
-      assignments.length > 0 ? Math.round((completedAssignments / assignments.length) * 100) : 100;
-
-    const testResults = assignments
-      .filter((a) => a.attempts.length > 0)
-      .map((a) => {
-        const latest = a.attempts[0];
-        return {
-          title: a.title,
-          taskType: a.taskType,
-          rawCorrect: latest.rawCorrect,
-          rawTotal: latest.rawTotal,
-          totalScore: latest.totalScore,
-          manualScore: latest.manualScore,
-          submittedAt: latest.submittedAt,
-        };
-      });
-
-    // 3. Weak skills from ErrorLog
-    const errorLogs = await prisma.errorLog.findMany({
-      where: { studentId, resolved: false },
-      include: { question: { select: { skill: true } } },
-    });
-    const weakSkills = extractTopWeakSkills(errorLogs.map((e) => e.question.skill));
-
-    const summary = {
-      attendance,
-      homework: {
-        assignedCount: assignments.length,
-        completedCount: completedAssignments,
-        completionRatePercent: homeworkRatePercent,
-      },
-      testResults,
-      weakSkills,
-      unresolvedErrorCount: errorLogs.length,
-    };
-
-    const shareToken = crypto.randomBytes(12).toString('hex');
-    const expiresAt = new Date(Date.now() + 30 * 24 * 60 * 60 * 1000); // 30 days
-
-    const report = await prisma.parentReport.create({
-      data: {
-        studentId,
-        classId,
-        periodLabel,
-        summaryJson: JSON.stringify(summary),
-        taComment,
-        shareToken,
-        expiresAt,
-      },
-      include: {
-        student: {
-          select: { id: true, fullName: true, email: true, parentPhone: true, parentEmail: true },
-        },
-        class: { select: { id: true, name: true } },
-      },
-    });
-
+    const member = await prisma.classMember.findFirst({ where: { classId, userId: studentId, memberRole: 'student' } });
+    if (!member) return NextResponse.json({ error: 'Học sinh không thuộc lớp.' }, { status: 400 });
+    const { report } = await createParentReportRecord({ classId, studentId, periodLabel, taComment });
     return NextResponse.json({ report }, { status: 201 });
   } catch (err) {
     console.error('Generate parent report error:', err);

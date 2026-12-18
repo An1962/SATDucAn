@@ -1,6 +1,7 @@
 'use client';
 
 import { useCallback, useEffect, useState } from 'react';
+import { escapeHTML } from '@/lib/sat/sanitizer';
 import { MathContent } from '@/components/MathContent';
 
 export interface BankQuestionItem {
@@ -26,6 +27,7 @@ interface QuestionBankModalProps {
   open: boolean;
   mode: 'single' | 'multi';
   title?: string;
+  excludeId?: string | null;
   onClose: () => void;
   onConfirm: (selectedIds: string[]) => Promise<void> | void;
 }
@@ -34,6 +36,7 @@ export function QuestionBankModal({
   open,
   mode,
   title,
+  excludeId,
   onClose,
   onConfirm,
 }: QuestionBankModalProps) {
@@ -54,7 +57,7 @@ export function QuestionBankModal({
   const [selected, setSelected] = useState<string[]>([]);
   const [submitting, setSubmitting] = useState(false);
 
-  const fetchBank = useCallback(async () => {
+  const fetchBank = useCallback(async (signal: AbortSignal) => {
     setLoading(true);
     try {
       const sp = new URLSearchParams();
@@ -67,7 +70,7 @@ export function QuestionBankModal({
       sp.set('page', String(page));
       sp.set('limit', '12');
 
-      const res = await fetch(`/api/admin/questions?${sp.toString()}`);
+      const res = await fetch(`/api/admin/questions?${sp.toString()}`, { signal });
       const data = await res.json();
       if (res.ok) {
         setItems(data.questions || []);
@@ -76,17 +79,27 @@ export function QuestionBankModal({
         if (data.facets?.skills) setSkills(data.facets.skills);
         if (data.facets?.exams) setExams(data.facets.exams);
       }
+    } catch {
+      if (!signal.aborted) setItems([]);
     } finally {
-      setLoading(false);
+      if (!signal.aborted) setLoading(false);
     }
   }, [q, section, type, skill, difficulty, examId, page]);
 
   useEffect(() => {
-    if (open) {
-      setSelected([]);
-      fetchBank();
-    }
+    if (!open) return;
+    const controller = new AbortController();
+    fetchBank(controller.signal);
+    return () => controller.abort();
   }, [open, fetchBank]);
+
+  useEffect(() => {
+    if (!open) {
+      setSelected([]);
+      setQ('');
+      setPage(1);
+    }
+  }, [open]);
 
   if (!open) return null;
 
@@ -224,7 +237,7 @@ export function QuestionBankModal({
           ) : items.length === 0 ? (
             <div className="py-12 text-center text-sm text-slate-400">Không có câu hỏi nào khớp bộ lọc.</div>
           ) : (
-            items.map((item) => {
+            items.filter((item) => item.id !== excludeId).map((item) => {
               const isChecked = selected.includes(item.id);
               return (
                 <div
@@ -266,7 +279,7 @@ export function QuestionBankModal({
                           </span>
                         )}
                         <span className="ml-auto font-bold text-[#003366]">
-                          Đáp án: {item.correctAnswer || '—'}
+                          Đáp án: <MathContent className="inline" html={escapeHTML(item.correctAnswer || '—')} />
                         </span>
                       </div>
                       {item.stimulusHtml && (

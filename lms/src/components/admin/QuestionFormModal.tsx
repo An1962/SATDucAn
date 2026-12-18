@@ -1,6 +1,7 @@
 'use client';
 
 import { useEffect, useState } from 'react';
+import { escapeHTML } from '@/lib/sat/sanitizer';
 import { MathContent } from '@/components/MathContent';
 
 export interface EditableQuestionData {
@@ -241,7 +242,7 @@ export function QuestionFormModal({
                 Live Preview (KaTeX + SVG + Bảo toàn $)
               </span>
               <span className="text-xs font-bold text-emerald-700">
-                Đáp án: {form.correctAnswer || '—'}
+                Đáp án: <MathContent className="inline" html={escapeHTML(form.correctAnswer || '—')} />
               </span>
             </div>
 

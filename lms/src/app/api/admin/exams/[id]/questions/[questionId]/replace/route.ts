@@ -17,11 +17,17 @@ export async function POST(
     return NextResponse.json({ error: 'Thiếu sourceQuestionId để thay thế.' }, { status: 400 });
   }
 
+  if (sourceQuestionId === questionId) {
+    return NextResponse.json({ error: 'Hãy chọn một câu hỏi khác.' }, { status: 400 });
+  }
+  const source = await prisma.question.findFirst({ where: { id: sourceQuestionId, isArchived: false } });
+  if (!source) return NextResponse.json({ error: 'Câu hỏi nguồn không còn khả dụng.' }, { status: 404 });
+
   const targetQ = await prisma.question.findUnique({
     where: { id: questionId },
     include: { module: { select: { id: true, examId: true } } },
   });
-  if (!targetQ || targetQ.module.examId !== examId) {
+  if (!targetQ || targetQ.isArchived || targetQ.module.examId !== examId) {
     return NextResponse.json({ error: 'Không tìm thấy câu hỏi cần thay thế trong đề.' }, { status: 404 });
   }
 
@@ -36,12 +42,10 @@ export async function POST(
       select: { id: true, orderIndex: true },
     });
     const insertIdx = Math.max(0, Math.min(savedOrder, remaining.length));
-    for (let i = insertIdx; i < remaining.length; i++) {
-      await tx.question.update({
-        where: { id: remaining[i].id },
-        data: { orderIndex: i + 1 },
-      });
-    }
+    await tx.question.updateMany({
+      where: { moduleId: targetModuleId, isArchived: false, orderIndex: { gte: insertIdx } },
+      data: { orderIndex: { increment: 1 } },
+    });
     const replacement = await cloneQuestionToModule(tx, sourceQuestionId, targetModuleId, insertIdx);
     return { replacement, removedAction: removeRes.action };
   });
