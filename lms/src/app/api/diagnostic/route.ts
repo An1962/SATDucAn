@@ -2,24 +2,30 @@ import crypto from 'crypto';
 import { NextRequest, NextResponse } from 'next/server';
 import bcrypt from 'bcryptjs';
 import { prisma } from '@/lib/db';
-import {
-  createDeviceSession,
-  SESSION_COOKIE_NAME,
-  signSessionToken,
-} from '@/lib/auth';
+import { createDeviceSession, SESSION_COOKIE_NAME, signSessionToken } from '@/lib/auth';
 
 export async function POST(req: NextRequest) {
   try {
     const body = await req.json();
     const fullName = String(body?.fullName || '').trim();
-    const email = String(body?.email || '').trim().toLowerCase();
+    const email = String(body?.email || '')
+      .trim()
+      .toLowerCase();
     const phone = String(body?.phone || '').trim();
     const parentPhone = String(body?.parentPhone || '').trim() || null;
     const parentEmail = String(body?.parentEmail || '').trim() || null;
     const targetScore = body?.targetScore ? Number(body.targetScore) : 1500;
 
-    if (!fullName || !email || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {
-      return NextResponse.json({ error: 'Vui lòng nhập đầy đủ Họ tên và Email hợp lệ.' }, { status: 400 });
+    if (
+      !/^\+?[0-9]{9,15}$/.test(phone.replace(/[ .-]/g, '')) ||
+      !fullName ||
+      !email ||
+      !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)
+    ) {
+      return NextResponse.json(
+        { error: 'Vui lòng nhập đầy đủ họ tên, điện thoại và email hợp lệ.' },
+        { status: 400 },
+      );
     }
 
     // Find Zero-Day Diagnostic assignment & course
@@ -38,10 +44,7 @@ export async function POST(req: NextRequest) {
     });
 
     if (!diagAssignment || !diagAssignment.exam) {
-      return NextResponse.json(
-        { error: 'Hệ thống chưa khởi tạo đề Zero-Day Diagnostic.' },
-        { status: 404 },
-      );
+      return NextResponse.json({ error: 'Hệ thống chưa khởi tạo đề Zero-Day Diagnostic.' }, { status: 404 });
     }
 
     let user = await prisma.user.findUnique({ where: { email } });
@@ -62,25 +65,13 @@ export async function POST(req: NextRequest) {
         },
       });
     } else {
-      user = await prisma.user.update({
-        where: { id: user.id },
-        data: {
-          fullName: user.fullName || fullName,
-          phone: phone || user.phone,
-          parentPhone: parentPhone || user.parentPhone,
-          parentEmail: parentEmail || user.parentEmail,
-          targetScore: targetScore || user.targetScore,
-        },
-      });
+      return NextResponse.json(
+        { error: 'Email đã đăng ký. Vui lòng đăng nhập để tiếp tục.' },
+        { status: 409 },
+      );
     }
 
-    // Enroll in diagnostic class
-    await prisma.classMember.upsert({
-      where: { classId_userId: { classId: diagAssignment.classId, userId: user.id } },
-      update: {},
-      create: { classId: diagAssignment.classId, userId: user.id, memberRole: 'student' },
-    });
-
+    // Opening a diagnostic must not enroll a lead in the teacher's regular class.
     // Enroll in free diagnostic course if exists
     const freeCourse = await prisma.course.findFirst({ where: { isFree: true } });
     if (freeCourse) {

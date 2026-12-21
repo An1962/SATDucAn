@@ -1,7 +1,8 @@
 'use client';
 
+import { Reminders } from './Homework';
 import Link from 'next/link';
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { usePathname, useRouter } from 'next/navigation';
 import type { SessionUser } from '@/lib/auth';
 
@@ -24,29 +25,24 @@ const STAFF_GROUPS: NavGroup[] = [
   {
     title: 'Nội dung & Đề thi',
     items: [
-      { href: '/admin/courses', label: 'Khóa học 5 Tab' },
-      { href: '/admin/exams', label: 'Ngân hàng đề (v5)' },
+      { href: '/admin/courses', label: 'Khóa học' },
+      { href: '/admin/exams', label: 'Ngân hàng đề' },
       { href: '/admin/instructors', label: 'Giảng viên', adminOnly: true },
     ],
   },
   {
     title: 'Tuyển sinh & Báo cáo',
     items: [
+      { href: '/admin/landing', label: 'Trang giới thiệu', adminOnly: true },
       { href: '/admin/leads', label: 'Khách tự đăng ký (Leads)', adminOnly: true },
-      { href: '/admin/students/import', label: 'Import Học viên', adminOnly: true },
+      { href: '/admin/students/import', label: 'Nhập Excel & Google Sheets' },
       { href: '/ta/reports', label: 'Báo cáo Phụ huynh' },
       { href: '/admin/analytics', label: 'Thống kê trung tâm', adminOnly: true },
     ],
   },
 ];
 
-export function DashboardShell({
-  user,
-  children,
-}: {
-  user: SessionUser;
-  children: React.ReactNode;
-}) {
+export function DashboardShell({ user, children }: { user: SessionUser; children: React.ReactNode }) {
   const pathname = usePathname();
   const router = useRouter();
   const [sidebarCollapsed, setSidebarCollapsed] = useState(false);
@@ -59,8 +55,19 @@ export function DashboardShell({
   const [savingPwd, setSavingPwd] = useState(false);
 
   const isStaff = user.role === 'admin' || user.role === 'ta';
-  const roleLabel =
-    user.role === 'admin' ? 'Admin' : user.role === 'ta' ? 'Trợ giảng' : 'Học sinh';
+  useEffect(() => {
+    if (!isStaff) return;
+    const run = () =>
+      void fetch('/api/admin/students/import', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ sync: 'auto' }),
+      }).catch(() => {});
+    run();
+    const timer = setInterval(run, 3600000);
+    return () => clearInterval(timer);
+  }, [isStaff]);
+  const roleLabel = user.role === 'admin' ? 'Admin' : user.role === 'ta' ? 'Trợ giảng' : 'Học sinh';
 
   async function handleLogout() {
     await fetch('/api/auth/logout', { method: 'POST' });
@@ -134,9 +141,7 @@ export function DashboardShell({
                 <Link
                   href="/student"
                   className={`px-3 py-1.5 rounded-lg whitespace-nowrap transition ${
-                    pathname === '/student'
-                      ? 'bg-[#FFD700] text-[#003366]'
-                      : 'hover:bg-white/10'
+                    pathname === '/student' ? 'bg-[#FFD700] text-[#003366]' : 'hover:bg-white/10'
                   }`}
                 >
                   Bài tập &amp; Thi thử
@@ -158,9 +163,7 @@ export function DashboardShell({
           <div className="flex items-center gap-2 shrink-0">
             <div className="text-right hidden sm:block">
               <div className="text-xs font-bold leading-tight">{user.fullName}</div>
-              <div className="text-[10px] uppercase tracking-wider text-[#FFD700] font-bold">
-                {roleLabel}
-              </div>
+              <div className="text-[10px] uppercase tracking-wider text-[#FFD700] font-bold">{roleLabel}</div>
             </div>
             <button
               type="button"
@@ -187,17 +190,13 @@ export function DashboardShell({
         {/* Collapsible Left Sidebar for Admin/TA */}
         {isStaff && (
           <aside
-            className={`${
-              mobileMenuOpen ? 'fixed inset-y-14 left-0 z-30 block' : 'hidden lg:block'
-            } ${
+            className={`${mobileMenuOpen ? 'fixed inset-y-14 left-0 z-30 block' : 'hidden lg:block'} ${
               sidebarCollapsed ? 'lg:w-14' : 'lg:w-60'
             } w-60 bg-white border-r border-slate-200 shrink-0 transition-all duration-200 overflow-y-auto`}
           >
             <div className="p-3 space-y-5">
               {STAFF_GROUPS.map((group) => {
-                const visibleItems = group.items.filter(
-                  (item) => !item.adminOnly || user.role === 'admin',
-                );
+                const visibleItems = group.items.filter((item) => !item.adminOnly || user.role === 'admin');
                 if (!visibleItems.length) return null;
 
                 return (
@@ -233,7 +232,10 @@ export function DashboardShell({
           </aside>
         )}
 
-        <main className="flex-1 min-w-0 max-w-7xl mx-auto w-full px-4 py-6">{children}</main>
+        <main className="flex-1 min-w-0 max-w-7xl mx-auto w-full px-4 py-6">
+          {!isStaff && <Reminders user={user.id} />}
+          {children}
+        </main>
       </div>
 
       {showPwdModal && (
@@ -272,7 +274,9 @@ export function DashboardShell({
                 />
               </div>
               <div>
-                <label className="block text-xs font-bold text-slate-700 mb-1">Mật khẩu mới (≥ 6 ký tự)</label>
+                <label className="block text-xs font-bold text-slate-700 mb-1">
+                  Mật khẩu mới (≥ 6 ký tự)
+                </label>
                 <input
                   type="password"
                   required

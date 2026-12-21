@@ -4,6 +4,7 @@ import { requireRole } from '@/lib/auth';
 import { buildParentReportEmailHtml, sendParentReportEmail } from '@/lib/email/mailer';
 import { createParentReportRecord } from '@/lib/sat/report-builder';
 
+export const maxDuration = 120;
 export async function POST(req: NextRequest) {
   const auth = await requireRole(['admin', 'ta']);
   if (auth.error) return auth.error;
@@ -11,8 +12,7 @@ export async function POST(req: NextRequest) {
   try {
     const body = await req.json();
     const mode = body?.mode as 'preview' | 'test' | 'batch';
-    const baseUrl =
-      process.env.NEXT_PUBLIC_APP_URL?.replace(/\/$/, '') || req.nextUrl.origin;
+    const baseUrl = process.env.NEXT_PUBLIC_APP_URL?.replace(/\/$/, '') || req.nextUrl.origin;
 
     if (mode === 'preview' || mode === 'test') {
       let reportId = body?.reportId ? String(body.reportId) : '';
@@ -44,13 +44,16 @@ export async function POST(req: NextRequest) {
           }
           studentId = firstStu.userId;
         }
-        const member = await prisma.classMember.findFirst({ where: { classId, userId: studentId, memberRole: 'student' } });
+        const member = await prisma.classMember.findFirst({
+          where: { classId, userId: studentId, memberRole: 'student' },
+        });
         if (!member) return NextResponse.json({ error: 'Học sinh không thuộc lớp.' }, { status: 400 });
         const created = await createParentReportRecord({
           classId,
           studentId,
           periodLabel: String(body?.periodLabel || `Báo cáo ${new Date().toLocaleDateString('vi-VN')}`),
-          taComment: String(body?.taComment || ''),
+          taComment: String(body?.comments?.[studentId] ?? body?.taComment ?? ''),
+          assignmentIds: body?.assignmentIds,
         });
         reportRecord = {
           ...created.report,
@@ -96,8 +99,7 @@ export async function POST(req: NextRequest) {
     if (mode === 'batch') {
       const classId = String(body?.classId || '').trim();
       const periodLabel =
-        String(body?.periodLabel || '').trim() ||
-        `Báo cáo ${new Date().toLocaleDateString('vi-VN')}`;
+        String(body?.periodLabel || '').trim() || `Báo cáo ${new Date().toLocaleDateString('vi-VN')}`;
       const taComment = String(body?.taComment || '').trim();
 
       if (!classId) {
@@ -105,7 +107,11 @@ export async function POST(req: NextRequest) {
       }
 
       const members = await prisma.classMember.findMany({
-        where: { classId, memberRole: 'student' },
+        where: {
+          classId,
+          memberRole: 'student',
+          ...(Array.isArray(body.studentIds) ? { userId: { in: body.studentIds.map(String) } } : {}),
+        },
         include: {
           user: { select: { id: true, fullName: true, parentEmail: true } },
         },
@@ -132,7 +138,8 @@ export async function POST(req: NextRequest) {
           classId,
           studentId: m.user.id,
           periodLabel,
-          taComment,
+          taComment: String(body?.comments?.[m.userId] ?? taComment),
+          assignmentIds: body?.assignmentIds,
         });
 
         const subject = `[SAT Đức An] Báo cáo học tập — ${report.student.fullName} (${report.periodLabel})`;

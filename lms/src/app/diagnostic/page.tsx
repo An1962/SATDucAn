@@ -51,12 +51,7 @@ export default function DiagnosticFunnelPage() {
   }
 
   if (runnerData) {
-    return (
-      <ExamRunnerFrame
-        payload={runnerData.payload}
-        watermarkText={runnerData.watermarkText}
-      />
-    );
+    return <ExamRunnerFrame payload={runnerData.payload} watermarkText={runnerData.watermarkText} />;
   }
 
   return (
@@ -105,6 +100,8 @@ export default function DiagnosticFunnelPage() {
             <div>
               <label className="block text-xs font-bold text-slate-700 mb-1">SĐT học viên</label>
               <input
+                required
+                type="tel"
                 value={phone}
                 onChange={(e) => setPhone(e.target.value)}
                 placeholder="090xxxxxxx"

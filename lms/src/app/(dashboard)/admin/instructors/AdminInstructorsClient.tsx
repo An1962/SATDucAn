@@ -3,6 +3,7 @@
 import { useEffect, useState } from 'react';
 
 interface Instructor {
+  account?: { email: string; role: string; isLocked: boolean };
   id: string;
   fullName: string;
   roleBadge: string;
@@ -66,7 +67,10 @@ export function AdminInstructorsClient() {
         </div>
       )}
 
-      <form onSubmit={handleCreate} className="bg-white p-5 rounded-xl border border-slate-200 shadow-sm space-y-3">
+      <form
+        onSubmit={handleCreate}
+        className="bg-white p-5 rounded-xl border border-slate-200 shadow-sm space-y-3"
+      >
         <div className="font-bold text-sm text-slate-800">Thêm hồ sơ giảng viên</div>
         <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
           <input
@@ -96,13 +100,61 @@ export function AdminInstructorsClient() {
 
       <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
         {instructors.map((inst) => (
-          <div key={inst.id} className="bg-white p-4 rounded-xl border border-slate-200 shadow-sm flex justify-between gap-4">
+          <div
+            key={inst.id}
+            className="bg-white p-4 rounded-xl border border-slate-200 shadow-sm flex justify-between gap-4"
+          >
             <div>
               <span className="text-[11px] font-bold uppercase px-2 py-0.5 rounded bg-amber-100 text-amber-900">
                 {inst.roleBadge}
               </span>
               <h3 className="font-bold text-lg text-[#003366] mt-1">{inst.fullName}</h3>
               <p className="text-xs text-slate-600 mt-1">{inst.shortBio}</p>
+              <details>
+                <summary>
+                  Phân quyền ·{' '}
+                  {inst.account?.isLocked ? 'Đã khóa' : inst.account?.role || 'Chưa cấp tài khoản'}
+                </summary>
+                <form
+                  className="panel bar"
+                  onSubmit={async (e) => {
+                    e.preventDefault();
+                    const values = Object.fromEntries(new FormData(e.currentTarget));
+                    if (!confirm('Xác nhận cấp / đổi quyền ' + values.role + ' cho ' + inst.fullName + '?'))
+                      return;
+                    const res = await fetch('/api/admin/instructors', {
+                      method: 'PATCH',
+                      body: JSON.stringify({ ...values, id: inst.id, action: 'access' }),
+                    });
+                    if (!res.ok) return alert((await res.json()).error);
+                    loadData();
+                  }}
+                >
+                  {inst.account ? (
+                    <b>{inst.account.email}</b>
+                  ) : (
+                    <>
+                      <input type="email" required name="email" placeholder="Email giảng viên" />
+                      <input
+                        type="password"
+                        minLength={10}
+                        required
+                        name="password"
+                        placeholder="Mật khẩu ban đầu"
+                      />
+                    </>
+                  )}
+                  <select
+                    name="role"
+                    defaultValue={inst.account?.isLocked ? 'locked' : inst.account?.role || 'ta'}
+                  >
+                    <option value="ta">Trợ giảng · lớp học, chấm và soạn đề</option>
+                    <option value="admin">Admin · toàn quyền</option>
+                    {inst.account && <option value="locked">Khóa quyền truy cập</option>}
+                  </select>
+                  <button className="action">Lưu quyền</button>
+                </form>
+              </details>
             </div>
             <button
               type="button"

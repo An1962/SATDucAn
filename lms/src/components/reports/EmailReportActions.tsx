@@ -4,6 +4,8 @@ import { useState } from 'react';
 
 interface EmailReportActionsProps {
   classId: string;
+  assignmentIds?: string[];
+  comments?: Record<string, string>;
   studentId?: string;
   reportId?: string;
   periodLabel?: string;
@@ -12,6 +14,8 @@ interface EmailReportActionsProps {
 
 export function EmailReportActions({
   classId,
+  assignmentIds,
+  comments,
   studentId,
   reportId,
   periodLabel,
@@ -19,9 +23,12 @@ export function EmailReportActions({
 }: EmailReportActionsProps) {
   const [previewHtml, setPreviewHtml] = useState<string | null>(null);
   const [previewSubject, setPreviewSubject] = useState('');
-  const [batchResults, setBatchResults] = useState<
-    Array<{ studentName: string; parentEmail: string | null; status: string; errorMessage?: string }> | null
-  >(null);
+  const [batchResults, setBatchResults] = useState<Array<{
+    studentName: string;
+    parentEmail: string | null;
+    status: string;
+    errorMessage?: string;
+  }> | null>(null);
   const [statusMsg, setStatusMsg] = useState('');
   const [busy, setBusy] = useState(false);
 
@@ -35,6 +42,8 @@ export function EmailReportActions({
         body: JSON.stringify({
           mode: 'preview',
           classId,
+          assignmentIds,
+          comments,
           studentId,
           reportId,
           periodLabel,
@@ -67,6 +76,8 @@ export function EmailReportActions({
         body: JSON.stringify({
           mode: 'test',
           classId,
+          assignmentIds,
+          comments,
           studentId,
           reportId,
           periodLabel,
@@ -80,8 +91,8 @@ export function EmailReportActions({
           data.status === 'dry_run'
             ? `Đã chạy DRY_RUN tới ${testEmail} (chưa cấu hình SMTP trong .env).`
             : data.status === 'sent'
-            ? `Đã gửi email thành công tới ${testEmail}!`
-            : `Gửi thất bại: ${data.errorMessage || 'SMTP error'}`,
+              ? `Đã gửi email thành công tới ${testEmail}!`
+              : `Gửi thất bại: ${data.errorMessage || 'SMTP error'}`,
         );
       } else {
         setStatusMsg(data.error || 'Lỗi gửi thử.');
@@ -98,22 +109,37 @@ export function EmailReportActions({
     setBusy(true);
     setStatusMsg('');
     try {
-      const res = await fetch('/api/reports/send', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          mode: 'batch',
-          classId,
-          periodLabel,
-          taComment,
-        }),
-      });
-      const data = await res.json();
-      if (res.ok) {
-        setBatchResults(data.results || []);
-        setStatusMsg(`Đã xử lý gửi hàng loạt cho ${(data.results || []).length} học sinh.`);
-      } else {
-        setStatusMsg(data.error || 'Lỗi gửi hàng loạt.');
+      const roster = await fetch('/api/classes');
+      if (!roster.ok) throw Error();
+      const ids: string[] =
+        (await roster.json()).classes
+          .find((c: { id: string }) => c.id === classId)
+          ?.members.filter((m: { memberRole: string }) => m.memberRole === 'student')
+          .map((m: { userId: string }) => m.userId) || [];
+      setBatchResults([]);
+      if (!ids.length) {
+        setStatusMsg('Lớp chưa có học sinh.');
+        return;
+      }
+      for (let i = 0; i < ids.length; i += 5) {
+        const studentIds = ids.slice(i, i + 5);
+        const res = await fetch('/api/reports/send', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            mode: 'batch',
+            classId,
+            assignmentIds,
+            periodLabel,
+            taComment,
+            studentIds,
+            comments: comments ? Object.fromEntries(studentIds.map((id) => [id, comments[id]])) : undefined,
+          }),
+        });
+        if (!res.ok) throw Error();
+        const data = await res.json();
+        setBatchResults((prev) => [...(prev || []), ...data.results]);
+        setStatusMsg('Đã xử lý ' + Math.min(i + 5, ids.length) + '/' + ids.length + ' học sinh.');
       }
     } catch {
       setStatusMsg('Không nhận được phản hồi. Kiểm tra lịch sử gửi trước khi thử lại.');
@@ -161,7 +187,10 @@ export function EmailReportActions({
         <div className="p-3 rounded-lg bg-slate-50 border border-slate-200 space-y-1.5 text-xs">
           <div className="font-bold text-slate-800">Kết quả gửi email hàng loạt:</div>
           {batchResults.map((r, i) => (
-            <div key={i} className="flex items-center justify-between bg-white px-2.5 py-1.5 rounded border border-slate-200">
+            <div
+              key={i}
+              className="flex items-center justify-between bg-white px-2.5 py-1.5 rounded border border-slate-200"
+            >
               <span>
                 <b>{r.studentName}</b> ({r.parentEmail || 'Chưa có parent_email'})
               </span>

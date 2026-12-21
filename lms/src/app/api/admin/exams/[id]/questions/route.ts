@@ -4,16 +4,9 @@ import { requireRole } from '@/lib/auth';
 import { SatParser } from '@/lib/sat/parser';
 import { sanitizeHTML, textToHTML } from '@/lib/sat/sanitizer';
 import { extractBase64Images } from '@/lib/sat/media';
-import {
-  cloneQuestionToModule,
-  normalizeModuleOrder,
-  sanitizeQuestionFields,
-} from '@/lib/sat/question-bank';
+import { cloneQuestionToModule, normalizeModuleOrder, sanitizeQuestionFields } from '@/lib/sat/question-bank';
 
-export async function POST(
-  req: NextRequest,
-  context: { params: Promise<{ id: string }> },
-) {
+export async function POST(req: NextRequest, context: { params: Promise<{ id: string }> }) {
   const auth = await requireRole(['admin', 'ta']);
   if (auth.error) return auth.error;
 
@@ -36,6 +29,47 @@ export async function POST(
 
   const mode = String(body?.mode || 'single');
 
+  if (mode === 'bulk') {
+    const changes: {
+      id: string;
+      correctAnswer: string;
+      skill: string;
+      difficulty: string;
+      stemHtml: string;
+      explAnswerHtml: string;
+    }[] = body.changes;
+    if (!Array.isArray(changes) || !changes.length || changes.length > 1000)
+      return NextResponse.json({ error: 'Chọn từ 1 tới 1000 câu.' }, { status: 400 });
+    const targets = await prisma.question.findMany({
+      where: { id: { in: changes.map((c) => c.id) }, moduleId: mod.id, isArchived: false },
+      select: { id: true, type: true },
+    });
+    if (
+      targets.length !== changes.length ||
+      changes.some(
+        (c) =>
+          !c.stemHtml.trim() ||
+          !c.correctAnswer.trim() ||
+          (targets.find((t) => t.id === c.id)?.type === 'mcq' && !/^[A-D]$/.test(c.correctAnswer.trim())),
+      )
+    )
+      return NextResponse.json({ error: 'Kiểm tra nội dung, đáp án và module đã chọn.' }, { status: 400 });
+    await prisma.$transaction(
+      changes.map((c) =>
+        prisma.question.update({
+          where: { id: c.id, moduleId: mod.id, isArchived: false },
+          data: {
+            skill: c.skill.trim(),
+            difficulty: c.difficulty,
+            correctAnswer: c.correctAnswer.trim(),
+            stemHtml: sanitizeHTML(c.stemHtml),
+            explAnswerHtml: sanitizeHTML(c.explAnswerHtml),
+          },
+        }),
+      ),
+    );
+    return NextResponse.json({ count: changes.length });
+  }
   if (mode === 'clone_from_bank') {
     const questionIds = Array.isArray(body?.questionIds)
       ? body.questionIds.map((x: unknown) => String(x)).filter(Boolean)
@@ -101,11 +135,11 @@ export async function POST(
       rawQuestions.map(async (q) => ({
         externalId: q.id != null ? String(q.id).slice(0, 100) : null,
         type: q.type === 'spr' ? 'spr' : 'mcq',
-        skill: String(q.skill || '').trim().slice(0, 120),
+        skill: String(q.skill || '')
+          .trim()
+          .slice(0, 120),
         difficulty:
-          q.difficulty === 'easy' || q.difficulty === 'medium' || q.difficulty === 'hard'
-            ? q.difficulty
-            : '',
+          q.difficulty === 'easy' || q.difficulty === 'medium' || q.difficulty === 'hard' ? q.difficulty : '',
         stimulusHtml: sanitizeHTML(await extractBase64Images(q.stimulus || '')),
         stemHtml: sanitizeHTML(await extractBase64Images(q.stem || '')),
         optionsJson: JSON.stringify({
@@ -120,25 +154,18 @@ export async function POST(
       })),
     );
 
-    const created = await prisma.$transaction(async (tx) => {
-      const activeCount = await tx.question.count({
-        where: { moduleId: mod.id, isArchived: false },
-      });
-      const out = [];
-      for (let i = 0; i < processed.length; i++) {
-        const q = await tx.question.create({
-          data: {
-            moduleId: mod.id,
-            orderIndex: activeCount + i,
-            ...processed[i],
-          },
+    const created = await prisma.$transaction(
+      async (tx) => {
+        const activeCount = await tx.question.count({
+          where: { moduleId: mod.id, isArchived: false },
         });
-        out.push(q);
-      }
-      return out;
-    });
-
-    return NextResponse.json({ created, count: created.length }, { status: 201 });
+        return tx.question.createMany({
+          data: processed.map((item, i) => ({ ...item, moduleId: mod.id, orderIndex: activeCount + i })),
+        });
+      },
+      { isolationLevel: 'Serializable', timeout: 30000 },
+    );
+    return NextResponse.json({ count: created.count }, { status: 201 });
   }
 
   // Default: mode === 'single'

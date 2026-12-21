@@ -10,6 +10,7 @@ interface StudentDetail {
   isLocked: boolean;
   source: string;
   phone: string | null;
+  parentName: string | null;
   parentPhone: string | null;
   parentEmail: string | null;
   targetScore: number | null;
@@ -61,6 +62,7 @@ export function StudentDetailClient({ studentId }: { studentId: string }) {
   // Form states
   const [fullName, setFullName] = useState('');
   const [phone, setPhone] = useState('');
+  const [parentName, setParentName] = useState('');
   const [parentPhone, setParentPhone] = useState('');
   const [parentEmail, setParentEmail] = useState('');
   const [targetScore, setTargetScore] = useState('');
@@ -78,6 +80,7 @@ export function StudentDetailClient({ studentId }: { studentId: string }) {
     setAllClasses(data.allClasses || []);
     setFullName(s.fullName);
     setPhone(s.phone || '');
+    setParentName(s.parentName || '');
     setParentPhone(s.parentPhone || '');
     setParentEmail(s.parentEmail || '');
     setTargetScore(s.targetScore ? String(s.targetScore) : '');
@@ -125,16 +128,16 @@ export function StudentDetailClient({ studentId }: { studentId: string }) {
           <div className="flex items-center gap-3 mt-1">
             <h1 className="text-2xl font-black text-slate-900">{student.fullName}</h1>
             {student.isLocked ? (
-              <span className="px-2.5 py-0.5 rounded bg-red-100 text-red-700 text-xs font-bold">
-                Đã khóa
-              </span>
+              <span className="px-2.5 py-0.5 rounded bg-red-100 text-red-700 text-xs font-bold">Đã khóa</span>
             ) : (
               <span className="px-2.5 py-0.5 rounded bg-emerald-100 text-emerald-700 text-xs font-bold">
                 Hoạt động
               </span>
             )}
           </div>
-          <p className="text-xs text-slate-500 font-mono">{student.email} · Nguồn: {student.source}</p>
+          <p className="text-xs text-slate-500 font-mono">
+            {student.email} · Nguồn: {student.source}
+          </p>
         </div>
 
         <button
@@ -146,9 +149,7 @@ export function StudentDetailClient({ studentId }: { studentId: string }) {
             )
           }
           className={`px-4 py-2 rounded-lg text-xs font-black cursor-pointer ${
-            student.isLocked
-              ? 'bg-emerald-600 text-white'
-              : 'bg-red-600 text-white'
+            student.isLocked ? 'bg-emerald-600 text-white' : 'bg-red-600 text-white'
           }`}
         >
           {student.isLocked ? 'Mở khóa tài khoản' : 'Khóa tài khoản ngay'}
@@ -189,7 +190,15 @@ export function StudentDetailClient({ studentId }: { studentId: string }) {
                   onSubmit={(e) => {
                     e.preventDefault();
                     sendPatch(
-                      { action: 'update_info', fullName, phone, parentPhone, parentEmail, targetScore },
+                      {
+                        action: 'update_info',
+                        fullName,
+                        phone,
+                        parentName,
+                        parentPhone,
+                        parentEmail,
+                        targetScore,
+                      },
                       'Đã lưu thông tin học viên.',
                     );
                   }}
@@ -219,6 +228,12 @@ export function StudentDetailClient({ studentId }: { studentId: string }) {
                     />
                   </div>
                   <div className="grid grid-cols-2 gap-2">
+                    <input
+                      className="border rounded-lg p-2"
+                      placeholder="Họ tên phụ huynh"
+                      value={parentName}
+                      onChange={(e) => setParentName(e.target.value)}
+                    />
                     <input
                       type="email"
                       value={parentEmail}
@@ -303,9 +318,7 @@ export function StudentDetailClient({ studentId }: { studentId: string }) {
                           <tr key={ses.id} className="border-b border-slate-100 last:border-0">
                             <td className="p-2.5 max-w-xs truncate">{ses.deviceInfo || 'Browser'}</td>
                             <td className="p-2.5 font-mono">{ses.ipAddress || '—'}</td>
-                            <td className="p-2.5">
-                              {new Date(ses.lastActiveAt).toLocaleString('vi-VN')}
-                            </td>
+                            <td className="p-2.5">{new Date(ses.lastActiveAt).toLocaleString('vi-VN')}</td>
                             <td className="p-2.5">
                               {ses.revokedAt ? (
                                 <span className="text-red-600 font-semibold">Đã thu hồi</span>
@@ -377,9 +390,7 @@ export function StudentDetailClient({ studentId }: { studentId: string }) {
                       <div className="font-bold text-sm text-slate-900">{en.course.title}</div>
                       <div className="text-xs text-slate-500">
                         Nguồn: <code>{en.source}</code> · Hết hạn:{' '}
-                        {en.expiresAt
-                          ? new Date(en.expiresAt).toLocaleDateString('vi-VN')
-                          : 'Không giới hạn'}
+                        {en.expiresAt ? new Date(en.expiresAt).toLocaleDateString('vi-VN') : 'Không giới hạn'}
                       </div>
                     </div>
                     <div className="flex items-center gap-2">
@@ -398,10 +409,7 @@ export function StudentDetailClient({ studentId }: { studentId: string }) {
                       <button
                         type="button"
                         onClick={() =>
-                          sendPatch(
-                            { action: 'remove_enrollment', enrollmentId: en.id },
-                            'Đã gỡ khóa học.',
-                          )
+                          sendPatch({ action: 'remove_enrollment', enrollmentId: en.id }, 'Đã gỡ khóa học.')
                         }
                         className="px-3 py-1 rounded bg-red-50 text-red-700 font-bold text-xs cursor-pointer"
                       >
@@ -496,8 +504,8 @@ export function StudentDetailClient({ studentId }: { studentId: string }) {
                               ? `${a.totalScore}/800 (${a.rawCorrect}/${a.rawTotal})`
                               : `${a.rawCorrect}/${a.rawTotal} đúng`
                             : a.manualScore != null
-                            ? `${a.manualScore}/10`
-                            : 'Đã nộp'}
+                              ? `${a.manualScore}/10`
+                              : 'Đã nộp'}
                         </td>
                         <td className="p-2.5 text-right">
                           {a.taskType === 'webtest' && (

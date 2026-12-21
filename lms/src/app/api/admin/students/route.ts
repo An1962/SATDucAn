@@ -20,11 +20,7 @@ export async function GET(req: NextRequest) {
   }
 
   if (q) {
-    whereClause.OR = [
-      { fullName: { contains: q } },
-      { email: { contains: q } },
-      { phone: { contains: q } },
-    ];
+    whereClause.OR = [{ fullName: { contains: q } }, { email: { contains: q } }, { phone: { contains: q } }];
   }
 
   const [students, classes, courses] = await Promise.all([
@@ -35,6 +31,7 @@ export async function GET(req: NextRequest) {
         fullName: true,
         email: true,
         phone: true,
+        parentName: true,
         parentPhone: true,
         parentEmail: true,
         source: true,
@@ -49,7 +46,11 @@ export async function GET(req: NextRequest) {
       orderBy: { createdAt: 'desc' },
       take: 200,
     }),
-    prisma.class.findMany({ select: { id: true, name: true }, orderBy: { createdAt: 'desc' } }),
+    prisma.class.findMany({
+      where: { status: 'active' },
+      select: { id: true, name: true },
+      orderBy: { createdAt: 'desc' },
+    }),
     prisma.course.findMany({
       where: { status: { not: 'archived' } },
       select: { id: true, title: true },
@@ -67,8 +68,11 @@ export async function POST(req: NextRequest) {
   try {
     const body = await req.json();
     const fullName = String(body?.fullName || '').trim();
-    const email = String(body?.email || '').trim().toLowerCase();
-    const password = String(body?.password || '123456');
+    const email = String(body?.email || '')
+      .trim()
+      .toLowerCase();
+    const password = String(body?.password || '');
+    if (password.length < 8) return NextResponse.json({ error: 'Mật khẩu cần từ 8 ký tự.' }, { status: 400 });
     const phone = body?.phone ? String(body.phone).trim() : null;
     const parentPhone = body?.parentPhone ? String(body.parentPhone).trim() : null;
     const parentEmail = body?.parentEmail ? String(body.parentEmail).trim() : null;
@@ -94,19 +98,16 @@ export async function POST(req: NextRequest) {
         role: 'student',
         source: 'admin_created',
         phone,
+        parentName: String(body.parentName || '').trim() || null,
         parentPhone,
         parentEmail,
         targetScore,
-        classMemberships: classId
-          ? { create: { classId, memberRole: 'student' } }
-          : undefined,
-        enrollments: courseId
-          ? { create: { courseId, source: 'admin_created' } }
-          : undefined,
+        classMemberships: classId ? { create: { classId, memberRole: 'student' } } : undefined,
+        enrollments: courseId ? { create: { courseId, source: 'admin_created' } } : undefined,
       },
     });
 
-    return NextResponse.json({ student: created }, { status: 201 });
+    return NextResponse.json({ student: { ...created, passwordHash: undefined } }, { status: 201 });
   } catch (err) {
     console.error('Create student error:', err);
     return NextResponse.json({ error: 'Không thể tạo học viên mới.' }, { status: 500 });

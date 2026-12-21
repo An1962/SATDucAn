@@ -8,11 +8,23 @@ import katex from 'katex';
 
 function renderKatex(tex: string, displayMode: boolean): string {
   try {
-    return katex.renderToString(tex.trim(), {
-      displayMode,
-      throwOnError: false,
-      strict: false,
-    });
+    return katex.renderToString(
+      tex
+        .replace(
+          /&(?:amp;)*(lt|gt|amp|nbsp|#60|#62);/gi,
+          (_, key: string) =>
+            (({ lt: '<', gt: '>', amp: '&', nbsp: ' ', '#60': '<', '#62': '>' }) as Record<string, string>)[
+              key.toLowerCase()
+            ],
+        )
+        .replace(/−/g, '-')
+        .trim(),
+      {
+        displayMode,
+        throwOnError: false,
+        strict: false,
+      },
+    );
   } catch {
     return displayMode ? `$$${tex}$$` : `$${tex}$`;
   }
@@ -91,7 +103,7 @@ export function renderMathInHtml(html: string): string {
   if (!html) return '';
 
   // Split around HTML tags & <svg>...</svg> blocks so tags/attributes are never altered
-  const segments = html.split(/(<svg\b[\s\S]*?<\/svg>|<[^>]+>)/gi);
+  const segments = html.split(/(<svg\b[\s\S]*?<\/svg>|<\/?[a-z][\w:-]*(?:\s[^<>]*)?\/?>)/gi);
 
   return segments
     .map((seg) => {

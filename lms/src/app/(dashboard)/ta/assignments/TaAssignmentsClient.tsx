@@ -12,6 +12,7 @@ interface AttemptItem {
   module2Tier: string | null;
   manualScore: number | null;
   taFeedback: string | null;
+  stateJson: string;
   student: { id: string; fullName: string; email: string };
 }
 
@@ -90,7 +91,8 @@ export function TaAssignmentsClient() {
                 <span className="font-bold text-slate-900">{a.title}</span>
               </div>
               <div className="text-xs text-slate-500">
-                Hạn nộp: {a.dueAt ? new Date(a.dueAt).toLocaleString('vi-VN') : 'Không giới hạn'} · Policy: <code>{a.answerPolicy}</code>
+                Hạn nộp: {a.dueAt ? new Date(a.dueAt).toLocaleString('vi-VN') : 'Không giới hạn'} · Policy:{' '}
+                <code>{a.answerPolicy}</code>
               </div>
             </div>
 
@@ -116,6 +118,7 @@ export function TaAssignmentsClient() {
                         <tr key={att.id} className="border-b border-slate-100 last:border-0">
                           <td className="py-2.5 pr-3 font-semibold text-slate-800">
                             {att.student.fullName}
+                            {a.taskType === 'manual_task' && <Submission id={att.id} raw={att.stateJson} />}
                             <div className="text-[11px] font-normal text-slate-400">{att.student.email}</div>
                           </td>
                           <td className="py-2.5 pr-3">
@@ -146,7 +149,9 @@ export function TaAssignmentsClient() {
                               <>
                                 {att.manualScore != null ? `${att.manualScore} điểm` : 'Chờ chấm'}
                                 {att.taFeedback && (
-                                  <div className="text-[11px] font-normal text-slate-500">{att.taFeedback}</div>
+                                  <div className="text-[11px] font-normal text-slate-500">
+                                    {att.taFeedback}
+                                  </div>
                                 )}
                               </>
                             )}
@@ -171,6 +176,31 @@ export function TaAssignmentsClient() {
           </div>
         ))}
       </div>
+    </div>
+  );
+}
+
+function Submission({ id, raw }: { id: string; raw: string }) {
+  let data;
+  try {
+    data = JSON.parse(raw);
+  } catch {
+    return null;
+  }
+  return (
+    <div className="whitespace-pre-wrap break-all">
+      {/^https:\/\/\S+$/.test(data?.note) ? (
+        <a className="underline" target="_blank" rel="noreferrer" href={data.note}>
+          Mở liên kết
+        </a>
+      ) : (
+        data?.note
+      )}
+      {data?.fileName && (
+        <a className="block underline" href={'/api/attempts/' + id + '/file'}>
+          Tải {data.fileName}
+        </a>
+      )}
     </div>
   );
 }

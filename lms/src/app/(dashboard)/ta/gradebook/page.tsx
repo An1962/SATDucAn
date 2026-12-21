@@ -7,7 +7,10 @@ export default async function GradebookIndexPage() {
   if (!user) redirect('/login');
   if (user.role === 'student') redirect('/student');
 
-  const firstClass = await prisma.class.findFirst({ orderBy: { createdAt: 'desc' } });
+  const firstClass = await prisma.class.findFirst({
+    where: { status: 'active' },
+    orderBy: { createdAt: 'desc' },
+  });
   if (!firstClass) {
     redirect('/admin/classes');
   }

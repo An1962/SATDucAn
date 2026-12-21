@@ -1,3 +1,4 @@
+import { checkTask } from '@/lib/access';
 import { NextRequest, NextResponse } from 'next/server';
 import { prisma } from '@/lib/db';
 import { requireAuth } from '@/lib/auth';
@@ -12,10 +13,7 @@ function parseJsonSafe<T>(raw: string, fallback: T): T {
   }
 }
 
-export async function POST(
-  req: NextRequest,
-  context: { params: Promise<{ id: string }> },
-) {
+export async function POST(req: NextRequest, context: { params: Promise<{ id: string }> }) {
   const auth = await requireAuth();
   if (auth.error) return auth.error;
 
@@ -54,6 +52,10 @@ export async function POST(
     return NextResponse.json({ error: 'Không tìm thấy Module 1.' }, { status: 400 });
   }
 
+  if (auth.user.role === 'student') {
+    const denied = await checkTask(auth.user.id, attempt.assignmentId);
+    if (denied) return denied;
+  }
   const body = await req.json();
   const userAnswers = (body?.userAnswers || {}) as Record<string, string>;
   const markedSet = new Set<string>(Array.isArray(body?.markedQuestions) ? body.markedQuestions : []);
@@ -71,7 +73,7 @@ export async function POST(
       userAnswer: ans,
       isCorrect: status === 'correct',
       isMarked: markedSet.has(q.id),
-      timeSpentSec: 0,
+      timeSpentSec: Math.max(0, Math.min(86400, Math.round(Number(body?.timeByQuestion?.[q.id]) || 0))),
     };
   });
 
@@ -85,9 +87,10 @@ export async function POST(
   }
 
   const trackTabSwitch = attempt.assignment.trackTabSwitch || !!attempt.assignment.exam?.trackTabSwitch;
-  const tabSwitchCount = trackTabSwitch && Number.isSafeInteger(body.tabSwitchCount)
-    ? Math.max(attempt.tabSwitchCount, body.tabSwitchCount)
-    : attempt.tabSwitchCount;
+  const tabSwitchCount =
+    trackTabSwitch && Number.isSafeInteger(body.tabSwitchCount)
+      ? Math.max(attempt.tabSwitchCount, body.tabSwitchCount)
+      : attempt.tabSwitchCount;
   const timeLimitSec = (m2.timeLimitMin || 32) * 60;
   const nextState = {
     currentQIndex: 0,

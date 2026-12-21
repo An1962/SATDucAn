@@ -1,5 +1,8 @@
 'use client';
 
+import { MathContent } from '@/components/MathContent';
+import { createRoot } from 'react-dom/client';
+import { flushSync } from 'react-dom';
 import { useEffect, useRef } from 'react';
 import { useRouter } from 'next/navigation';
 import { WatermarkOverlay } from '@/components/WatermarkOverlay';
@@ -21,6 +24,43 @@ export interface RunnerPayload {
   savedAttempt: Record<string, unknown>;
 }
 
+// The runner is a same-origin legacy iframe. Render through the React preview
+// before handing the DOM back to the runner's highlighter and review tools.
+function installRunnerMath(frame: HTMLIFrameElement) {
+  const doc = frame.contentDocument;
+  const target = frame.contentWindow as
+    (Window & { setMathContent?: (el: string | HTMLElement, source: string) => Promise<void> }) | null;
+  if (!doc || !target || doc.getElementById('lms-math-css')) return;
+  const style = doc.createElement('style');
+  style.id = 'lms-math-css';
+  for (const sheet of Array.from(document.styleSheets)) {
+    if (sheet.href && new URL(sheet.href).origin !== location.origin) continue;
+    let rules: CSSRuleList;
+    try {
+      rules = sheet.cssRules;
+    } catch {
+      continue;
+    }
+    for (const rule of Array.from(rules)) {
+      if (/katex|math-content/i.test(rule.cssText))
+        style.textContent +=
+          rule.cssText.replace(
+            /url\(["']?([^"')]+)["']?\)/g,
+            (_, path) => 'url("' + new URL(path, sheet.href || location.href).href + '")',
+          ) + '\n';
+    }
+  }
+  doc.head.appendChild(style);
+  target.setMathContent = async (el, source) => {
+    const root = typeof el === 'string' ? doc.querySelector(el) : el;
+    if (!root) return;
+    const holder = document.createElement('div'),
+      tree = createRoot(holder);
+    flushSync(() => tree.render(<MathContent html={String(source || '')} className="tex2jax_ignore" />));
+    root.replaceChildren(...Array.from(holder.childNodes, (n) => doc.importNode(n, true)));
+    tree.unmount();
+  };
+}
 export function ExamRunnerFrame({
   payload,
   watermarkText,
@@ -37,11 +77,13 @@ export function ExamRunnerFrame({
     }
 
     function handleMessage(event: MessageEvent) {
-      if (event.source !== iframeRef.current?.contentWindow || event.origin !== window.location.origin) return;
+      if (event.source !== iframeRef.current?.contentWindow || event.origin !== window.location.origin)
+        return;
       const msg = event.data;
       if (!msg || typeof msg !== 'object') return;
 
       if (msg.type === 'SAT_LMS_READY') {
+        if (iframeRef.current) installRunnerMath(iframeRef.current);
         iframeRef.current?.contentWindow?.postMessage(
           {
             type: 'SAT_LMS_INIT',

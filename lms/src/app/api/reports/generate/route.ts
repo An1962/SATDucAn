@@ -30,14 +30,18 @@ export async function POST(req: NextRequest) {
     const body = await req.json();
     const classId = String(body?.classId || '').trim();
     const studentId = String(body?.studentId || '').trim();
-    const periodLabel = String(body?.periodLabel || '').trim() || `Tháng ${new Date().getMonth() + 1}/${new Date().getFullYear()}`;
+    const periodLabel =
+      String(body?.periodLabel || '').trim() ||
+      `Tháng ${new Date().getMonth() + 1}/${new Date().getFullYear()}`;
     const taComment = String(body?.taComment || '').trim();
 
     if (!classId || !studentId) {
       return NextResponse.json({ error: 'Thiếu lớp học hoặc học sinh.' }, { status: 400 });
     }
 
-    const member = await prisma.classMember.findFirst({ where: { classId, userId: studentId, memberRole: 'student' } });
+    const member = await prisma.classMember.findFirst({
+      where: { classId, userId: studentId, memberRole: 'student' },
+    });
     if (!member) return NextResponse.json({ error: 'Học sinh không thuộc lớp.' }, { status: 400 });
     const { report } = await createParentReportRecord({ classId, studentId, periodLabel, taComment });
     return NextResponse.json({ report }, { status: 201 });
@@ -45,4 +49,14 @@ export async function POST(req: NextRequest) {
     console.error('Generate parent report error:', err);
     return NextResponse.json({ error: 'Không thể tạo báo cáo phụ huynh.' }, { status: 500 });
   }
+}
+export async function PATCH(req: NextRequest) {
+  const auth = await requireRole(['admin', 'ta']);
+  if (auth.error) return auth.error;
+  const body = await req.json();
+  await prisma.parentReport.update({
+    where: { id: String(body.id) },
+    data: { taComment: String(body.taComment || '') },
+  });
+  return NextResponse.json({ ok: true });
 }

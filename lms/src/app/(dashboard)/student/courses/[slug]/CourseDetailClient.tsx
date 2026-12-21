@@ -1,5 +1,6 @@
 'use client';
 
+import { SubmitTask } from '@/components/Homework';
 import Link from 'next/link';
 import { useEffect, useMemo, useState } from 'react';
 import { WatermarkOverlay } from '@/components/WatermarkOverlay';
@@ -30,6 +31,7 @@ interface Section {
 }
 
 interface CourseDetail {
+  categoriesJson: string;
   id: string;
   title: string;
   slug: string;
@@ -58,13 +60,7 @@ interface AttemptSummary {
   submittedAt: string | null;
 }
 
-export function CourseDetailClient({
-  slug,
-  watermarkText,
-}: {
-  slug: string;
-  watermarkText: string;
-}) {
+export function CourseDetailClient({ slug, watermarkText }: { slug: string; watermarkText: string }) {
   const [course, setCourse] = useState<CourseDetail | null>(null);
   const [attempts, setAttempts] = useState<AttemptSummary[]>([]);
   const [activeTab, setActiveTab] = useState<string>('all');
@@ -72,8 +68,6 @@ export function CourseDetailClient({
   const [sidebarCollapsed, setSidebarCollapsed] = useState(false);
   const [openSections, setOpenSections] = useState<Record<string, boolean>>({});
   const [activeLesson, setActiveLesson] = useState<Lesson | null>(null);
-  const [manualNote, setManualNote] = useState('');
-  const [statusMsg, setStatusMsg] = useState('');
 
   useEffect(() => {
     fetch('/api/student/courses')
@@ -114,9 +108,7 @@ export function CourseDetailClient({
       .filter((s) => activeTab === 'all' || s.categoryTab === activeTab)
       .map((s) => ({
         ...s,
-        lessons: q
-          ? s.lessons.filter((l) => l.title.toLowerCase().includes(q))
-          : s.lessons,
+        lessons: q ? s.lessons.filter((l) => l.title.toLowerCase().includes(q)) : s.lessons,
       }))
       .filter((s) => !q || s.lessons.length > 0);
   }, [course, activeTab, searchQuery]);
@@ -136,30 +128,9 @@ export function CourseDetailClient({
     return { totalLessons, completedLessons, testsDone, hwDone, pct };
   }, [allLessons, completedAssignmentIds, attempts]);
 
-  const activeIdx = activeLesson
-    ? allLessons.findIndex((l) => l.id === activeLesson.id)
-    : -1;
+  const activeIdx = activeLesson ? allLessons.findIndex((l) => l.id === activeLesson.id) : -1;
   const prevLesson = activeIdx > 0 ? allLessons[activeIdx - 1] : null;
-  const nextLesson =
-    activeIdx >= 0 && activeIdx + 1 < allLessons.length ? allLessons[activeIdx + 1] : null;
-
-  async function handleSubmitManualLesson(e: React.FormEvent) {
-    e.preventDefault();
-    if (!activeLesson?.assignmentId) {
-      setStatusMsg('Đã ghi nhận bài nộp của bạn!');
-      setManualNote('');
-      return;
-    }
-    const res = await fetch('/api/attempts', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ assignmentId: activeLesson.assignmentId, note: manualNote }),
-    });
-    if (res.ok) {
-      setManualNote('');
-      setStatusMsg('Đã nộp bài thành công & tự động ghi nhận điểm 10/10!');
-    }
-  }
+  const nextLesson = activeIdx >= 0 && activeIdx + 1 < allLessons.length ? allLessons[activeIdx + 1] : null;
 
   if (!course) {
     return (
@@ -237,7 +208,10 @@ export function CourseDetailClient({
 
               {/* Compact 5-Tab Filter */}
               <div className="flex flex-wrap gap-1">
-                {TABS.map((t) => (
+                {(course.categoriesJson && course.categoriesJson !== '[]'
+                  ? [TABS[0], ...JSON.parse(course.categoriesJson)]
+                  : TABS
+                ).map((t: { key: string; label: string }) => (
                   <button
                     key={t.key}
                     type="button"
@@ -261,9 +235,7 @@ export function CourseDetailClient({
                     <div key={sec.id} className="border border-slate-200 rounded-lg overflow-hidden">
                       <button
                         type="button"
-                        onClick={() =>
-                          setOpenSections((prev) => ({ ...prev, [sec.id]: !isOpen }))
-                        }
+                        onClick={() => setOpenSections((prev) => ({ ...prev, [sec.id]: !isOpen }))}
                         className="w-full px-3 py-2 bg-slate-50 hover:bg-slate-100 flex items-center justify-between text-left text-xs font-bold text-slate-800 cursor-pointer"
                       >
                         <span className="truncate pr-2">{sec.title}</span>
@@ -283,7 +255,6 @@ export function CourseDetailClient({
                                 type="button"
                                 onClick={() => {
                                   setActiveLesson(l);
-                                  setStatusMsg('');
                                 }}
                                 className={`w-full text-left px-2.5 py-2 rounded-lg text-xs flex items-start gap-2 transition cursor-pointer ${
                                   isSelected
@@ -296,8 +267,8 @@ export function CourseDetailClient({
                                     done
                                       ? 'bg-emerald-500 border-emerald-500 text-white'
                                       : isSelected
-                                      ? 'border-white/70'
-                                      : 'border-slate-300'
+                                        ? 'border-white/70'
+                                        : 'border-slate-300'
                                   }`}
                                 >
                                   {done ? '✓' : ''}
@@ -368,21 +339,15 @@ export function CourseDetailClient({
               <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
                 <div className="bg-white p-4 rounded-xl border border-slate-200 shadow-sm">
                   <div className="text-xs font-bold text-slate-500">Bài kiểm tra đã làm</div>
-                  <div className="text-2xl font-black text-[#003366] mt-1">
-                    {progressStats.testsDone}
-                  </div>
+                  <div className="text-2xl font-black text-[#003366] mt-1">{progressStats.testsDone}</div>
                 </div>
                 <div className="bg-white p-4 rounded-xl border border-slate-200 shadow-sm">
                   <div className="text-xs font-bold text-slate-500">Bài tập (Dịch/Vocab) đã nộp</div>
-                  <div className="text-2xl font-black text-emerald-600 mt-1">
-                    {progressStats.hwDone}
-                  </div>
+                  <div className="text-2xl font-black text-emerald-600 mt-1">{progressStats.hwDone}</div>
                 </div>
                 <div className="bg-white p-4 rounded-xl border border-slate-200 shadow-sm">
                   <div className="text-xs font-bold text-slate-500">Tiến độ hoàn thành</div>
-                  <div className="text-2xl font-black text-amber-600 mt-1">
-                    {progressStats.pct}%
-                  </div>
+                  <div className="text-2xl font-black text-amber-600 mt-1">{progressStats.pct}%</div>
                 </div>
               </div>
 
@@ -415,8 +380,8 @@ export function CourseDetailClient({
                                   ? `${a.totalScore}/800 (${a.rawCorrect}/${a.rawTotal})`
                                   : `${a.rawCorrect}/${a.rawTotal} đúng`
                                 : a.manualScore != null
-                                ? `${a.manualScore}/10`
-                                : a.status}
+                                  ? `${a.manualScore}/10`
+                                  : a.status}
                             </td>
                             <td className="py-2.5 text-right">
                               {a.taskType === 'webtest' && (
@@ -516,30 +481,16 @@ export function CourseDetailClient({
                 </div>
               )}
 
-              {activeLesson.lessonType === 'manual_submission' && (
-                <form
-                  onSubmit={handleSubmitManualLesson}
-                  className="bg-white p-5 rounded-xl border border-slate-200 shadow-sm space-y-3"
-                >
-                  <div className="text-xs font-bold text-slate-600 uppercase">
-                    Nộp bài Dịch / Vocabulary trực tiếp (Tự động ghi nhận 10/10)
-                  </div>
-                  <textarea
-                    required
-                    rows={4}
-                    value={manualNote}
-                    onChange={(e) => setManualNote(e.target.value)}
-                    placeholder="Nhập nội dung bài dịch, ghi chú hoàn thành hoặc dán link Google Docs / ảnh..."
-                    className="w-full px-3 py-2 border border-slate-300 rounded-lg text-sm"
+              {activeLesson.lessonType === 'manual_submission' &&
+                (activeLesson.assignmentId ? (
+                  <SubmitTask
+                    key={activeLesson.id}
+                    id={activeLesson.assignmentId}
+                    done={() => window.location.reload()}
                   />
-                  <button className="px-4 py-2 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white font-bold text-sm cursor-pointer">
-                    Nộp bài ngay
-                  </button>
-                  {statusMsg && (
-                    <div className="text-xs font-bold text-emerald-700">{statusMsg}</div>
-                  )}
-                </form>
-              )}
+                ) : (
+                  <p>Bài chưa mở nhận bài nộp.</p>
+                ))}
             </div>
           )}
         </section>
@@ -548,9 +499,7 @@ export function CourseDetailClient({
       {/* Instructor Profiles */}
       {course.instructors?.length > 0 && (
         <div className="bg-white p-6 rounded-2xl border border-slate-200 shadow-sm space-y-4">
-          <h2 className="text-lg font-black text-[#003366]">
-            Đội ngũ Giảng viên &amp; Tác giả 1600 SAT
-          </h2>
+          <h2 className="text-lg font-black text-[#003366]">Đội ngũ Giảng viên &amp; Tác giả 1600 SAT</h2>
           <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
             {course.instructors.map(({ instructor }) => (
               <div key={instructor.id} className="p-4 rounded-xl bg-slate-50 border border-slate-200">

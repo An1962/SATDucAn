@@ -3,14 +3,13 @@ import bcrypt from 'bcryptjs';
 import { prisma } from '@/lib/db';
 import { requireRole } from '@/lib/auth';
 
-export async function GET(
-  _req: NextRequest,
-  context: { params: Promise<{ id: string }> },
-) {
+export async function GET(_req: NextRequest, context: { params: Promise<{ id: string }> }) {
   const auth = await requireRole(['admin', 'ta']);
   if (auth.error) return auth.error;
 
   const { id } = await context.params;
+  if (!(await prisma.user.count({ where: { id, role: 'student' } })))
+    return NextResponse.json({ error: 'Không có học sinh này.' }, { status: 404 });
   const [student, allCourses, allClasses] = await Promise.all([
     prisma.user.findUnique({
       where: { id },
@@ -22,6 +21,7 @@ export async function GET(
         isLocked: true,
         source: true,
         phone: true,
+        parentName: true,
         parentPhone: true,
         parentEmail: true,
         targetScore: true,
@@ -54,6 +54,7 @@ export async function GET(
       orderBy: { createdAt: 'desc' },
     }),
     prisma.class.findMany({
+      where: { status: 'active' },
       select: { id: true, name: true, courseLevel: true },
       orderBy: { createdAt: 'desc' },
     }),
@@ -66,14 +67,13 @@ export async function GET(
   return NextResponse.json({ student, allCourses, allClasses });
 }
 
-export async function PATCH(
-  req: NextRequest,
-  context: { params: Promise<{ id: string }> },
-) {
+export async function PATCH(req: NextRequest, context: { params: Promise<{ id: string }> }) {
   const auth = await requireRole(['admin', 'ta']);
   if (auth.error) return auth.error;
 
   const { id } = await context.params;
+  if (!(await prisma.user.count({ where: { id, role: 'student' } })))
+    return NextResponse.json({ error: 'Không có học sinh này.' }, { status: 404 });
   try {
     const body = await req.json();
     const action = String(body?.action || '');
@@ -84,12 +84,13 @@ export async function PATCH(
         data: {
           fullName: String(body?.fullName || '').trim() || undefined,
           phone: body?.phone != null ? String(body.phone).trim() || null : undefined,
+          parentName: body?.parentName == null ? undefined : String(body.parentName).trim() || null,
           parentPhone: body?.parentPhone != null ? String(body.parentPhone).trim() || null : undefined,
           parentEmail: body?.parentEmail != null ? String(body.parentEmail).trim() || null : undefined,
           targetScore: body?.targetScore ? Number(body.targetScore) : null,
         },
       });
-      return NextResponse.json({ student: updated });
+      return NextResponse.json({ student: { ...updated, passwordHash: undefined } });
     }
 
     if (action === 'toggle_lock') {
@@ -110,15 +111,18 @@ export async function PATCH(
     }
 
     if (action === 'reset_password') {
-      const newPassword = String(body?.newPassword || '123456');
+      const newPassword = String(body?.newPassword || '');
       if (newPassword.length < 6) {
         return NextResponse.json({ error: 'Mật khẩu tối thiểu 6 ký tự.' }, { status: 400 });
       }
       const passwordHash = await bcrypt.hash(newPassword, 10);
-      await prisma.user.update({
-        where: { id },
-        data: { passwordHash },
-      });
+      await prisma.$transaction([
+        prisma.user.update({ where: { id }, data: { passwordHash } }),
+        prisma.userSession.updateMany({
+          where: { userId: id, revokedAt: null },
+          data: { revokedAt: new Date() },
+        }),
+      ]);
       return NextResponse.json({ ok: true });
     }
 
@@ -152,11 +156,11 @@ export async function PATCH(
 
     if (action === 'extend_enrollment') {
       const enrollmentId = String(body?.enrollmentId || '');
-      const existing = await prisma.enrollment.findUnique({ where: { id: enrollmentId } });
+      const existing = await prisma.enrollment.findUnique({ where: { id: enrollmentId, userId: id } });
       const base = existing?.expiresAt && existing.expiresAt > new Date() ? existing.expiresAt : new Date();
       const nextExp = new Date(base.getTime() + 30 * 24 * 60 * 60 * 1000);
       await prisma.enrollment.update({
-        where: { id: enrollmentId },
+        where: { id: enrollmentId, userId: id },
         data: { expiresAt: nextExp },
       });
       return NextResponse.json({ ok: true });
@@ -164,7 +168,7 @@ export async function PATCH(
 
     if (action === 'remove_enrollment') {
       const enrollmentId = String(body?.enrollmentId || '');
-      await prisma.enrollment.delete({ where: { id: enrollmentId } });
+      await prisma.enrollment.delete({ where: { id: enrollmentId, userId: id } });
       return NextResponse.json({ ok: true });
     }
 
@@ -181,7 +185,7 @@ export async function PATCH(
 
     if (action === 'remove_class') {
       const membershipId = String(body?.membershipId || '');
-      await prisma.classMember.delete({ where: { id: membershipId } });
+      await prisma.classMember.delete({ where: { id: membershipId, userId: id } });
       return NextResponse.json({ ok: true });
     }
 

@@ -12,7 +12,8 @@
     "test:e2e": "playwright test",
     "prisma:generate": "prisma generate",
     "prisma:push": "prisma db push",
-    "prisma:seed": "tsx prisma/seed.ts"
+    "prisma:seed": "tsx prisma/seed.ts",
+    "prevercel-build": "node -e \"if(process.env.SYNC_LMS_SCHEMA==='1')require('child_process').execSync('npx prisma db push --schema=prisma/schema.postgres.prisma --skip-generate',{stdio:'inherit'})\""
   },
   "prisma": {
     "seed": "tsx prisma/seed.ts"

@@ -42,9 +42,7 @@ export default function LoginPage() {
     <div className="min-h-screen flex items-center justify-center bg-gradient-to-br from-[#002244] via-[#003366] to-[#004488] p-4">
       <div className="w-full max-w-md bg-white rounded-2xl shadow-2xl overflow-hidden border border-slate-200">
         <div className="bg-[#003366] px-6 py-6 text-white border-b-4 border-[#FFD700]">
-          <p className="text-xs font-bold uppercase tracking-widest text-[#FFD700]">
-            SAT Thủ Khoa Đức An
-          </p>
+          <p className="text-xs font-bold uppercase tracking-widest text-[#FFD700]">SAT Thủ Khoa Đức An</p>
           <h1 className="text-2xl font-black mt-1">Đăng nhập Hệ thống LMS</h1>
         </div>
 
@@ -87,43 +85,45 @@ export default function LoginPage() {
             {loading ? 'Đang đăng nhập...' : 'Đăng nhập'}
           </button>
 
-          <div className="pt-4 border-t border-slate-200">
-            <p className="text-xs font-bold text-slate-500 uppercase mb-2">
-              Điền nhanh tài khoản test (Seed):
-            </p>
-            <div className="grid grid-cols-3 gap-2">
-              <button
-                type="button"
-                onClick={() => {
-                  setEmail('admin@satducan.vn');
-                  setPassword('Admin@123');
-                }}
-                className="px-2 py-1.5 rounded bg-slate-100 hover:bg-slate-200 text-xs font-semibold text-slate-700 cursor-pointer"
-              >
-                Admin
-              </button>
-              <button
-                type="button"
-                onClick={() => {
-                  setEmail('ta@satducan.vn');
-                  setPassword('Ta@12345');
-                }}
-                className="px-2 py-1.5 rounded bg-slate-100 hover:bg-slate-200 text-xs font-semibold text-slate-700 cursor-pointer"
-              >
-                Trợ giảng
-              </button>
-              <button
-                type="button"
-                onClick={() => {
-                  setEmail('student@satducan.vn');
-                  setPassword('Student@123');
-                }}
-                className="px-2 py-1.5 rounded bg-slate-100 hover:bg-slate-200 text-xs font-semibold text-slate-700 cursor-pointer"
-              >
-                Học sinh
-              </button>
+          {process.env.NEXT_PUBLIC_E2E === '1' && (
+            <div className="pt-4 border-t border-slate-200">
+              <p className="text-xs font-bold text-slate-500 uppercase mb-2">
+                Điền nhanh tài khoản test (Seed):
+              </p>
+              <div className="grid grid-cols-3 gap-2">
+                <button
+                  type="button"
+                  onClick={() => {
+                    setEmail('admin@satducan.vn');
+                    setPassword('Admin@123');
+                  }}
+                  className="px-2 py-1.5 rounded bg-slate-100 hover:bg-slate-200 text-xs font-semibold text-slate-700 cursor-pointer"
+                >
+                  Admin
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setEmail('ta@satducan.vn');
+                    setPassword('Ta@12345');
+                  }}
+                  className="px-2 py-1.5 rounded bg-slate-100 hover:bg-slate-200 text-xs font-semibold text-slate-700 cursor-pointer"
+                >
+                  Trợ giảng
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setEmail('student@satducan.vn');
+                    setPassword('Student@123');
+                  }}
+                  className="px-2 py-1.5 rounded bg-slate-100 hover:bg-slate-200 text-xs font-semibold text-slate-700 cursor-pointer"
+                >
+                  Học sinh
+                </button>
+              </div>
             </div>
-          </div>
+          )}
         </form>
       </div>
     </div>

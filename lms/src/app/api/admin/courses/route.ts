@@ -61,7 +61,10 @@ export async function POST(req: NextRequest) {
       const source = await prisma.course.findUnique({
         where: { id: courseId },
         include: {
-          sections: { include: { lessons: { orderBy: { orderIndex: 'asc' } } }, orderBy: { orderIndex: 'asc' } },
+          sections: {
+            include: { lessons: { orderBy: { orderIndex: 'asc' } } },
+            orderBy: { orderIndex: 'asc' },
+          },
           instructors: true,
         },
       });
@@ -73,6 +76,7 @@ export async function POST(req: NextRequest) {
           title: `${source.title} (Bản sao)`,
           slug: `${source.slug}-copy-${Date.now().toString(36)}`,
           description: source.description,
+          categoriesJson: source.categoriesJson,
           isFree: source.isFree,
           priceVnd: source.priceVnd,
           showInstructors: source.showInstructors,
@@ -186,92 +190,108 @@ export async function POST(req: NextRequest) {
       const lessonType = String(body?.lessonType || existing.lessonType);
       const examId = body?.examId ? String(body.examId).trim() : null;
 
-      const enableDesmos = typeof body?.enableDesmos === 'boolean' ? body.enableDesmos : existing.enableDesmos;
-      const trackTabSwitch = typeof body?.trackTabSwitch === 'boolean' ? body.trackTabSwitch : existing.trackTabSwitch;
+      const enableDesmos =
+        typeof body?.enableDesmos === 'boolean' ? body.enableDesmos : existing.enableDesmos;
+      const trackTabSwitch =
+        typeof body?.trackTabSwitch === 'boolean' ? body.trackTabSwitch : existing.trackTabSwitch;
       const maxAttempts = Math.max(1, Number(body?.maxAttempts) || existing.maxAttempts);
       const answerPolicy = String(body?.answerPolicy || existing.answerPolicy);
       const openAt = body?.openAt ? new Date(body.openAt) : null;
       const closeAt = body?.closeAt ? new Date(body.closeAt) : null;
       const resultReleaseAt = body?.resultReleaseAt ? new Date(body.resultReleaseAt) : null;
 
-      const updated = await prisma.$transaction(async (tx) => {
-        const current = await tx.lesson.findUniqueOrThrow({ where: { id: lessonId } });
-        let assignmentId = current.assignmentId;
-        // Ensure an Assignment exists if linking an exam or manual_submission
-        if ((lessonType === 'webtest_exam' && examId) || lessonType === 'manual_submission') {
-          const previous = assignmentId ? await tx.assignment.findUnique({
-            where: { id: assignmentId }, include: { _count: { select: { attempts: true } } },
-          }) : null;
-          const taskType = lessonType === 'manual_submission' ? 'manual_task' : 'webtest';
-          const shared = assignmentId && await tx.lesson.findFirst({
-            where: { assignmentId, id: { not: lessonId } }, select: { id: true },
-          });
-          if (!assignmentId || !previous || shared || previous.taskType !== taskType ||
-              (previous.examId !== examId && previous._count.attempts > 0)) {
-            let defaultClass = previous ? { id: previous.classId } : await tx.class.findFirst({ orderBy: { createdAt: 'asc' } });
-            if (!defaultClass) {
-              defaultClass = await tx.class.create({
-                data: { name: 'Lớp Chung Khóa Học', courseLevel: 'All' },
+      const updated = await prisma.$transaction(
+        async (tx) => {
+          const current = await tx.lesson.findUniqueOrThrow({ where: { id: lessonId } });
+          let assignmentId = current.assignmentId;
+          // Ensure an Assignment exists if linking an exam or manual_submission
+          if ((lessonType === 'webtest_exam' && examId) || lessonType === 'manual_submission') {
+            const previous = assignmentId
+              ? await tx.assignment.findUnique({
+                  where: { id: assignmentId },
+                  include: { _count: { select: { attempts: true } } },
+                })
+              : null;
+            const taskType = lessonType === 'manual_submission' ? 'manual_task' : 'webtest';
+            const shared =
+              assignmentId &&
+              (await tx.lesson.findFirst({
+                where: { assignmentId, id: { not: lessonId } },
+                select: { id: true },
+              }));
+            if (
+              !assignmentId ||
+              !previous ||
+              shared ||
+              previous.taskType !== taskType ||
+              (previous.examId !== examId && previous._count.attempts > 0)
+            ) {
+              const defaultClass = await tx.class.upsert({
+                where: { id: 'course-library' },
+                update: {},
+                create: { id: 'course-library', name: 'Thư viện tự luyện', status: 'internal' },
+              });
+              const createdAssign = await tx.assignment.create({
+                data: {
+                  classId: defaultClass.id,
+                  examId: lessonType === 'webtest_exam' ? examId : null,
+                  title,
+                  taskType,
+                  openAt: openAt || new Date(),
+                  closeAt,
+                  dueAt: closeAt,
+                  resultReleaseAt,
+                  enableDesmos,
+                  trackTabSwitch,
+                  maxAttempts,
+                  answerPolicy,
+                  createdBy: auth.user.id,
+                },
+              });
+              assignmentId = createdAssign.id;
+            } else {
+              await tx.assignment.update({
+                where: { id: assignmentId },
+                data: {
+                  title,
+                  examId: lessonType === 'webtest_exam' ? examId : null,
+                  openAt: openAt || new Date(),
+                  closeAt,
+                  dueAt: closeAt,
+                  resultReleaseAt,
+                  enableDesmos,
+                  trackTabSwitch,
+                  maxAttempts,
+                  answerPolicy,
+                },
               });
             }
-            const createdAssign = await tx.assignment.create({
-              data: {
-                classId: defaultClass.id,
-                examId: lessonType === 'webtest_exam' ? examId : null,
-                title,
-                taskType,
-                openAt: openAt || new Date(),
-                closeAt,
-                dueAt: closeAt,
-                resultReleaseAt,
-                enableDesmos,
-                trackTabSwitch,
-                maxAttempts,
-                answerPolicy,
-                createdBy: auth.user.id,
-              },
-            });
-            assignmentId = createdAssign.id;
           } else {
-            await tx.assignment.update({
-              where: { id: assignmentId },
-              data: {
-                title,
-                examId: lessonType === 'webtest_exam' ? examId : null,
-                openAt: openAt || undefined,
-                closeAt,
-                dueAt: closeAt,
-                resultReleaseAt,
-                enableDesmos,
-                trackTabSwitch,
-                maxAttempts,
-                answerPolicy,
-              },
-            });
+            assignmentId = null;
           }
-        } else {
-          assignmentId = null;
-        }
 
-        return tx.lesson.update({
-          where: { id: lessonId },
-          data: {
-            title,
-            lessonType,
-            contentUrl: body?.contentUrl != null ? String(body.contentUrl).trim() || null : existing.contentUrl,
-            examId,
-            assignmentId,
-            status: String(body?.status || existing.status),
-            openAt,
-            closeAt,
-            resultReleaseAt,
-            enableDesmos,
-            trackTabSwitch,
-            maxAttempts,
-            answerPolicy,
-          },
-        });
-      }, { isolationLevel: 'Serializable' });
+          return tx.lesson.update({
+            where: { id: lessonId },
+            data: {
+              title,
+              lessonType,
+              contentUrl:
+                body?.contentUrl != null ? String(body.contentUrl).trim() || null : existing.contentUrl,
+              examId,
+              assignmentId,
+              status: String(body?.status || existing.status),
+              openAt,
+              closeAt,
+              resultReleaseAt,
+              enableDesmos,
+              trackTabSwitch,
+              maxAttempts,
+              answerPolicy,
+            },
+          });
+        },
+        { isolationLevel: 'Serializable', timeout: 20000 },
+      );
       return NextResponse.json({ lesson: updated });
     }
 

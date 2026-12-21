@@ -1,16 +1,15 @@
 'use client';
 
+import { SearchFields } from '@/components/admin/SearchFields';
 import { useCallback, useEffect, useMemo, useState } from 'react';
+import { Issues } from '@/components/Issues';
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import { escapeHTML } from '@/lib/sat/sanitizer';
 import { MathContent } from '@/components/MathContent';
-import { SatParser } from '@/lib/sat/parser';
+import { ExamImport } from '@/components/admin/ExamImport';
 import { BankQuestionItem } from '@/components/admin/QuestionBankModal';
-import {
-  EditableQuestionData,
-  QuestionFormModal,
-} from '@/components/admin/QuestionFormModal';
+import { EditableQuestionData, QuestionFormModal } from '@/components/admin/QuestionFormModal';
 
 interface ExamRow {
   id: string;
@@ -26,16 +25,6 @@ interface ExamRow {
     timeLimitMin: number;
     _count: { questions: number };
   }>;
-}
-
-interface PreviewQuestion {
-  type: string;
-  skill?: string;
-  stimulus: string;
-  stem: string;
-  options: { A?: string; B?: string; C?: string; D?: string };
-  correct: string;
-  explAnswer?: string;
 }
 
 function parseOptions(json: string): { A: string; B: string; C: string; D: string } {
@@ -63,27 +52,24 @@ export function AdminExamsClient() {
   const [emptyTitle, setEmptyTitle] = useState('');
   const [emptySection, setEmptySection] = useState<'rw' | 'math' | 'full'>('math');
   const [emptyType, setEmptyType] = useState<'homework' | 'topical' | 'full_sat'>('homework');
-  const [textTitle, setTextTitle] = useState('');
-  const [textSection, setTextSection] = useState<'rw' | 'math'>('math');
-  const [textSource, setTextSource] = useState('');
-  const [enableDesmos, setEnableDesmos] = useState(true);
-  const [trackTabSwitch, setTrackTabSwitch] = useState(false);
-
-  const [stagedJsonBank, setStagedJsonBank] = useState<Record<string, unknown> | null>(null);
-  const [stagedJsonQuestions, setStagedJsonQuestions] = useState<PreviewQuestion[]>([]);
-  const [stagedDocxFile, setStagedDocxFile] = useState<File | null>(null);
-  const [docxTitle, setDocxTitle] = useState('');
-  const [docxSection, setDocxSection] = useState<'rw' | 'math'>('math');
-  const [docxQuestions, setDocxQuestions] = useState<PreviewQuestion[]>([]);
 
   // Exam Preview modal (Tab 1)
   const [previewExamTitle, setPreviewExamTitle] = useState('');
   const [previewExamQuestions, setPreviewExamQuestions] = useState<
-    Array<{ id: string; type: string; skill: string; stimulusHtml: string; stemHtml: string; optionsJson: string; correctAnswer: string }>
+    Array<{
+      id: string;
+      type: string;
+      skill: string;
+      stimulusHtml: string;
+      stemHtml: string;
+      optionsJson: string;
+      correctAnswer: string;
+    }>
   >([]);
   const [previewModalOpen, setPreviewModalOpen] = useState(false);
 
   // Tab 2 Question Bank Search state
+  const [fields, setFields] = useState<string[]>([]);
   const [q, setQ] = useState('');
   const [bankSection, setBankSection] = useState('');
   const [bankType, setBankType] = useState('');
@@ -110,31 +96,37 @@ export function AdminExamsClient() {
     if (res.ok) setExams(data.exams || []);
   }
 
-  const loadBank = useCallback(async () => {
-    setBankLoading(true);
-    try {
-      const sp = new URLSearchParams();
-      if (q.trim()) sp.set('q', q.trim());
-      if (bankSection) sp.set('section', bankSection);
-      if (bankType) sp.set('type', bankType);
-      if (bankSkill) sp.set('skill', bankSkill);
-      if (bankDifficulty) sp.set('difficulty', bankDifficulty);
-      if (bankExamId) sp.set('examId', bankExamId);
-      sp.set('page', String(bankPage));
-      sp.set('limit', '15');
+  const loadBank = useCallback(
+    async (signal?: AbortSignal) => {
+      setBankLoading(true);
+      try {
+        const sp = new URLSearchParams();
+        fields.forEach((field) => sp.append('field', field));
+        if (q.trim()) sp.set('q', q.trim());
+        if (bankSection) sp.set('section', bankSection);
+        if (bankType) sp.set('type', bankType);
+        if (bankSkill) sp.set('skill', bankSkill);
+        if (bankDifficulty) sp.set('difficulty', bankDifficulty);
+        if (bankExamId) sp.set('examId', bankExamId);
+        sp.set('page', String(bankPage));
+        sp.set('limit', '15');
 
-      const res = await fetch(`/api/admin/questions?${sp.toString()}`);
-      const data = await res.json();
-      if (res.ok) {
-        setBankItems(data.questions || []);
-        setBankTotal(data.pagination?.total || 0);
-        setBankTotalPages(data.pagination?.totalPages || 1);
-        if (data.facets?.skills) setBankSkills(data.facets.skills);
+        const res = await fetch(`/api/admin/questions?${sp.toString()}`, { signal });
+        const data = await res.json();
+        if (res.ok) {
+          setBankItems(data.questions || []);
+          setBankTotal(data.pagination?.total || 0);
+          setBankTotalPages(data.pagination?.totalPages || 1);
+          if (data.facets?.skills) setBankSkills(data.facets.skills);
+        }
+      } catch {
+        if (!signal?.aborted) setStatus('Không thể tải ngân hàng câu hỏi.');
+      } finally {
+        if (!signal?.aborted) setBankLoading(false);
       }
-    } finally {
-      setBankLoading(false);
-    }
-  }, [q, bankSection, bankType, bankSkill, bankDifficulty, bankExamId, bankPage]);
+    },
+    [fields, q, bankSection, bankType, bankSkill, bankDifficulty, bankExamId, bankPage],
+  );
 
   useEffect(() => {
     loadExams();
@@ -142,20 +134,14 @@ export function AdminExamsClient() {
 
   useEffect(() => {
     if (activeTab === 'bank') {
-      loadBank();
+      const controller = new AbortController();
+      const timer = setTimeout(() => loadBank(controller.signal), 240);
+      return () => {
+        clearTimeout(timer);
+        controller.abort();
+      };
     }
   }, [activeTab, loadBank]);
-
-  const parsedTextPreview = useMemo<PreviewQuestion[]>(() => {
-    if (!textSource.trim()) return [];
-    return SatParser.parse(textSource).questions.slice(0, 15).map((item) => ({
-      type: item.type,
-      stimulus: item.stimulus,
-      stem: item.stem,
-      options: item.options,
-      correct: item.correct,
-    }));
-  }, [textSource]);
 
   const filteredExams = useMemo(() => {
     return exams.filter((ex) => {
@@ -183,8 +169,8 @@ export function AdminExamsClient() {
         title: emptyTitle.trim(),
         section: emptySection,
         examType: emptyType,
-        enableDesmos,
-        trackTabSwitch,
+        enableDesmos: true,
+        trackTabSwitch: false,
       }),
     });
     const d = await res.json();
@@ -192,121 +178,6 @@ export function AdminExamsClient() {
       router.push(`/admin/exams/${d.exam.id}/edit`);
     } else {
       setStatus(d.error || 'Lỗi tạo mã đề.');
-    }
-  }
-
-  async function handleJsonSelect(e: React.ChangeEvent<HTMLInputElement>) {
-    const file = e.target.files?.[0];
-    if (!file) return;
-    const content = await file.text();
-    try {
-      const parsed = JSON.parse(content);
-      const list = Array.isArray(parsed) ? parsed : parsed?.questions || [];
-      setStagedDocxFile(null);
-      setDocxQuestions([]);
-      setStagedJsonBank(parsed);
-      setStagedJsonQuestions(list);
-      setStatus(`Đã tải xem trước ${list.length} câu từ JSON (${file.name}). Bấm "Lưu đề JSON" để lưu.`);
-    } catch {
-      setStatus('File JSON không hợp lệ.');
-    }
-  }
-
-  async function handleCommitJson() {
-    if (!stagedJsonBank) return;
-    setStatus('Đang lưu đề JSON v5 vào database...');
-    const res = await fetch('/api/exams/import', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ mode: 'json', bank: stagedJsonBank, enableDesmos, trackTabSwitch }),
-    });
-    const data = await res.json();
-    if (res.ok) {
-      setStatus(`Đã nhập thành công "${data.exam.title}"!`);
-      setStagedJsonBank(null);
-      setStagedJsonQuestions([]);
-      setShowCreatePanel(false);
-      loadExams();
-    } else {
-      setStatus(data.error || 'Lỗi nhập JSON.');
-    }
-  }
-
-  async function handleTextImport(e: React.FormEvent) {
-    e.preventDefault();
-    if (!textSource.trim()) return;
-    setStatus('Đang phân tích & lưu đề từ SatParser...');
-    const res = await fetch('/api/exams/import', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({
-        mode: 'text',
-        title: textTitle || 'Đề SAT mới',
-        section: textSection,
-        text: textSource,
-        enableDesmos,
-        trackTabSwitch,
-      }),
-    });
-    const data = await res.json();
-    if (res.ok) {
-      setStatus(`Đã lưu đề "${data.exam.title}"!`);
-      setTextTitle('');
-      setTextSource('');
-      setShowCreatePanel(false);
-      loadExams();
-    } else {
-      setStatus(data.error || 'Lỗi parse văn bản.');
-    }
-  }
-
-  async function handleDocxSelect(e: React.ChangeEvent<HTMLInputElement>) {
-    const file = e.target.files?.[0];
-    if (!file) return;
-    setStatus('Đang phân tích file Word (.docx)...');
-    const formData = new FormData();
-    formData.append('file', file);
-    formData.append('previewOnly', '1');
-    try {
-      const res = await fetch('/api/exams/import', { method: 'POST', body: formData });
-      const data = await res.json();
-      if (res.ok && Array.isArray(data.questions)) {
-        setStagedJsonBank(null);
-        setStagedJsonQuestions([]);
-        setStagedDocxFile(file);
-        setDocxTitle(file.name.replace(/\.docx$/i, ''));
-        setDocxQuestions(data.questions);
-        setStatus(
-          `Đã đọc ${data.stats.total} câu từ .docx (${data.stats.mcq} MCQ, ${data.stats.spr} SPR, ${data.stats.imagesExtracted} ảnh).`,
-        );
-      } else {
-        setStatus(data.error || 'Không thể đọc file .docx.');
-      }
-    } catch {
-      setStatus('Lỗi kết nối khi phân tích .docx.');
-    }
-    e.target.value = '';
-  }
-
-  async function handleCommitDocx() {
-    if (!stagedDocxFile) return;
-    setStatus('Đang lưu đề Word (.docx)...');
-    const formData = new FormData();
-    formData.append('file', stagedDocxFile);
-    formData.append('title', docxTitle || stagedDocxFile.name.replace(/\.docx$/i, ''));
-    formData.append('section', docxSection);
-    formData.append('enableDesmos', String(enableDesmos));
-    formData.append('trackTabSwitch', String(trackTabSwitch));
-    const res = await fetch('/api/exams/import', { method: 'POST', body: formData });
-    const data = await res.json();
-    if (res.ok) {
-      setStatus(`Đã lưu thành công đề "${data.exam.title}"!`);
-      setStagedDocxFile(null);
-      setDocxQuestions([]);
-      setShowCreatePanel(false);
-      loadExams();
-    } else {
-      setStatus(data.error || 'Lỗi lưu đề .docx.');
     }
   }
 
@@ -373,13 +244,6 @@ export function AdminExamsClient() {
     }
   }
 
-  const previewList: PreviewQuestion[] =
-    docxQuestions.length > 0
-      ? docxQuestions
-      : stagedJsonQuestions.length > 0
-      ? stagedJsonQuestions
-      : parsedTextPreview;
-
   return (
     <div className="space-y-6">
       {/* Header + Top Tabs */}
@@ -436,11 +300,14 @@ export function AdminExamsClient() {
       {activeTab === 'exams' && (
         <div className="space-y-5">
           {showCreatePanel && (
-            <div className="grid grid-cols-1 lg:grid-cols-2 gap-6 bg-slate-50 p-5 rounded-2xl border border-slate-200">
+            <div className="space-y-4">
               <div className="space-y-4">
                 <div className="bg-white p-4 rounded-xl border border-slate-200 space-y-2.5">
                   <div className="font-bold text-sm text-[#003366]">Tạo mã đề trống (thêm lẻ từng câu)</div>
-                  <form onSubmit={handleCreateEmpty} className="grid grid-cols-1 sm:grid-cols-3 gap-2 text-xs">
+                  <form
+                    onSubmit={handleCreateEmpty}
+                    className="grid grid-cols-1 sm:grid-cols-3 gap-2 text-xs"
+                  >
                     <input
                       value={emptyTitle}
                       onChange={(e) => setEmptyTitle(e.target.value)}
@@ -474,126 +341,8 @@ export function AdminExamsClient() {
                     </button>
                   </form>
                 </div>
-
-                <div className="bg-white p-4 rounded-xl border border-slate-200 space-y-2.5">
-                  <div className="font-bold text-sm text-[#003366]">Cách 1: Nhập file Word (.docx)</div>
-                  <input
-                    type="file"
-                    accept=".docx,application/vnd.openxmlformats-officedocument.wordprocessingml.document"
-                    onChange={handleDocxSelect}
-                    className="block w-full text-xs text-slate-600 file:mr-3 file:py-1.5 file:px-3 file:rounded-lg file:border-0 file:text-xs file:font-bold file:bg-emerald-50 file:text-emerald-700"
-                  />
-                  {stagedDocxFile && (
-                    <div className="space-y-2 pt-2 border-t border-slate-100">
-                      <div className="grid grid-cols-3 gap-2 text-xs">
-                        <input
-                          value={docxTitle}
-                          onChange={(e) => setDocxTitle(e.target.value)}
-                          placeholder="Tên đề..."
-                          className="col-span-2 px-2.5 py-1.5 border border-slate-300 rounded-lg"
-                        />
-                        <select
-                          value={docxSection}
-                          onChange={(e) => setDocxSection(e.target.value as 'rw' | 'math')}
-                          className="px-2 py-1.5 border border-slate-300 rounded-lg bg-white"
-                        >
-                          <option value="math">Math</option>
-                          <option value="rw">RW</option>
-                        </select>
-                      </div>
-                      <button
-                        type="button"
-                        onClick={handleCommitDocx}
-                        className="w-full py-2 rounded-lg bg-emerald-600 text-white text-xs font-bold"
-                      >
-                        Lưu {docxQuestions.length} câu từ .docx
-                      </button>
-                    </div>
-                  )}
-                </div>
-
-                <div className="bg-white p-4 rounded-xl border border-slate-200 space-y-2.5">
-                  <div className="font-bold text-sm text-[#003366]">Cách 2: Nhập file JSON v5</div>
-                  <input
-                    type="file"
-                    accept=".json,application/json"
-                    onChange={handleJsonSelect}
-                    className="block w-full text-xs text-slate-600 file:mr-3 file:py-1.5 file:px-3 file:rounded-lg file:border-0 file:text-xs file:font-bold file:bg-blue-50 file:text-blue-700"
-                  />
-                  {stagedJsonBank && (
-                    <button
-                      type="button"
-                      onClick={handleCommitJson}
-                      className="w-full py-2 rounded-lg bg-[#004488] text-white text-xs font-bold"
-                    >
-                      Lưu {stagedJsonQuestions.length} câu từ JSON
-                    </button>
-                  )}
-                </div>
-
-                <form onSubmit={handleTextImport} className="bg-white p-4 rounded-xl border border-slate-200 space-y-2.5 text-xs">
-                  <div className="font-bold text-sm text-[#003366]">Cách 3: Paste text SatParser</div>
-                  <div className="grid grid-cols-3 gap-2">
-                    <input
-                      value={textTitle}
-                      onChange={(e) => setTextTitle(e.target.value)}
-                      placeholder="Tên đề..."
-                      required
-                      className="col-span-2 px-3 py-1.5 border border-slate-300 rounded-lg"
-                    />
-                    <select
-                      value={textSection}
-                      onChange={(e) => setTextSection(e.target.value as 'rw' | 'math')}
-                      className="px-2 py-1.5 border border-slate-300 rounded-lg bg-white"
-                    >
-                      <option value="math">Math</option>
-                      <option value="rw">RW</option>
-                    </select>
-                  </div>
-                  <textarea
-                    rows={5}
-                    value={textSource}
-                    onChange={(e) => setTextSource(e.target.value)}
-                    placeholder="Câu 1: ..."
-                    required
-                    className="w-full px-3 py-2 border border-slate-300 rounded-lg font-mono"
-                  />
-                  <div className="flex flex-wrap gap-4">
-                    <label className="flex items-center gap-1.5 font-semibold">
-                      <input type="checkbox" checked={enableDesmos} onChange={(e) => setEnableDesmos(e.target.checked)} />
-                      Bật Desmos
-                    </label>
-                    <label className="flex items-center gap-1.5 font-semibold">
-                      <input type="checkbox" checked={trackTabSwitch} onChange={(e) => setTrackTabSwitch(e.target.checked)} />
-                      Theo dõi rời tab
-                    </label>
-                  </div>
-                  <button type="submit" className="w-full py-2 rounded-lg bg-[#004488] text-white font-bold">
-                    Lưu đề từ văn bản
-                  </button>
-                </form>
               </div>
-
-              {/* Live Preview */}
-              <div className="bg-white p-4 rounded-xl border border-slate-200 max-h-[680px] overflow-y-auto space-y-3">
-                <div className="flex items-center justify-between border-b border-slate-100 pb-2">
-                  <h2 className="font-bold text-sm text-[#003366]">Live Preview (KaTeX + SVG)</h2>
-                  <span className="text-xs text-slate-400">{previewList.length} câu</span>
-                </div>
-                {previewList.length === 0 ? (
-                  <p className="text-xs text-slate-400">Chọn file .docx / .json hoặc paste text để xem trước.</p>
-                ) : (
-                  previewList.map((item, idx) => (
-                    <div key={idx} className="p-3 rounded-lg bg-slate-50 border border-slate-200 space-y-1.5 text-xs">
-                      <div className="font-bold text-[#003366]">
-                        Câu {idx + 1} ({item.type.toUpperCase()}) — Đáp án: {item.correct || '—'}
-                      </div>
-                      {item.stimulus && <MathContent html={item.stimulus} />}
-                      <MathContent className="font-semibold" html={item.stem} />
-                    </div>
-                  ))
-                )}
-              </div>
+              <ExamImport onSaved={(exam) => router.push('/admin/exams/' + exam.id + '/edit')} />
             </div>
           )}
 
@@ -700,9 +449,17 @@ export function AdminExamsClient() {
       )}
 
       {/* TAB 2: QUESTION BANK SEARCH */}
+      {activeTab === 'bank' && <Issues staff />}
       {activeTab === 'bank' && (
         <div className="space-y-4">
           <div className="bg-white p-4 rounded-xl border border-slate-200 grid grid-cols-2 md:grid-cols-6 gap-2.5 text-xs">
+            <SearchFields
+              value={fields}
+              change={(v) => {
+                setFields(v);
+                setBankPage(1);
+              }}
+            />
             <input
               value={q}
               onChange={(e) => {
@@ -822,18 +579,20 @@ export function AdminExamsClient() {
                         </span>
                       )}
                       <span className="ml-auto font-bold text-emerald-700">
-                        Đáp án: <MathContent className="inline" html={escapeHTML(item.correctAnswer || '—')} />
+                        Đáp án:{' '}
+                        <MathContent className="inline" html={escapeHTML(item.correctAnswer || '—')} />
                       </span>
                     </div>
 
-                    {item.stimulusHtml && (
-                      <MathContent className="text-slate-700" html={item.stimulusHtml} />
-                    )}
+                    {item.stimulusHtml && <MathContent className="text-slate-700" html={item.stimulusHtml} />}
                     <MathContent className="font-semibold text-slate-900" html={item.stemHtml} />
                     {item.type === 'mcq' && (
                       <div className="grid grid-cols-2 md:grid-cols-4 gap-1.5">
                         {(['A', 'B', 'C', 'D'] as const).map((k) => (
-                          <div key={k} className="p-1.5 rounded bg-slate-50 border border-slate-200 flex gap-1">
+                          <div
+                            key={k}
+                            className="p-1.5 rounded bg-slate-50 border border-slate-200 flex gap-1"
+                          >
                             <b>{k}.</b>
                             <MathContent html={opts[k] || ''} />
                           </div>
@@ -858,7 +617,9 @@ export function AdminExamsClient() {
                             type: item.type === 'spr' ? 'spr' : 'mcq',
                             skill: item.skill || '',
                             difficulty:
-                              item.difficulty === 'easy' || item.difficulty === 'medium' || item.difficulty === 'hard'
+                              item.difficulty === 'easy' ||
+                              item.difficulty === 'medium' ||
+                              item.difficulty === 'hard'
                                 ? item.difficulty
                                 : '',
                             stimulusHtml: item.stimulusHtml || '',
@@ -954,7 +715,10 @@ export function AdminExamsClient() {
             </div>
             <div className="p-6 overflow-y-auto space-y-4 text-sm">
               {presentItem.stimulusHtml && (
-                <MathContent className="text-slate-700 border-b border-slate-100 pb-3" html={presentItem.stimulusHtml} />
+                <MathContent
+                  className="text-slate-700 border-b border-slate-100 pb-3"
+                  html={presentItem.stimulusHtml}
+                />
               )}
               <MathContent className="font-semibold text-slate-900 text-base" html={presentItem.stemHtml} />
               {presentItem.type === 'mcq' && (
@@ -966,7 +730,9 @@ export function AdminExamsClient() {
                       <div
                         key={k}
                         className={`p-3 rounded-xl border flex gap-2 ${
-                          isCorrect ? 'bg-emerald-50 border-emerald-500 font-semibold' : 'bg-slate-50 border-slate-200'
+                          isCorrect
+                            ? 'bg-emerald-50 border-emerald-500 font-semibold'
+                            : 'bg-slate-50 border-slate-200'
                         }`}
                       >
                         <b>{k}.</b>
@@ -979,7 +745,8 @@ export function AdminExamsClient() {
               {presentReveal && (
                 <div className="p-4 rounded-xl bg-blue-50 border border-blue-200 space-y-2 text-xs">
                   <div className="font-black text-[#003366] text-sm">
-                    Đáp án đúng: <MathContent className="inline" html={escapeHTML(presentItem.correctAnswer || '—')} />
+                    Đáp án đúng:{' '}
+                    <MathContent className="inline" html={escapeHTML(presentItem.correctAnswer || '—')} />
                   </div>
                   {presentItem.explPassageHtml && <MathContent html={presentItem.explPassageHtml} />}
                   {presentItem.explAnswerHtml ? (
@@ -1013,7 +780,8 @@ export function AdminExamsClient() {
               {previewExamQuestions.map((pq, idx) => (
                 <div key={pq.id} className="p-3.5 rounded-xl bg-slate-50 border border-slate-200 space-y-1.5">
                   <div className="font-bold text-[#003366]">
-                    Câu {idx + 1} ({pq.type.toUpperCase()}) — Đáp án: <MathContent className="inline" html={escapeHTML(pq.correctAnswer || '—')} />
+                    Câu {idx + 1} ({pq.type.toUpperCase()}) — Đáp án:{' '}
+                    <MathContent className="inline" html={escapeHTML(pq.correctAnswer || '—')} />
                   </div>
                   {pq.stimulusHtml && <MathContent html={pq.stimulusHtml} />}
                   <MathContent className="font-semibold" html={pq.stemHtml} />

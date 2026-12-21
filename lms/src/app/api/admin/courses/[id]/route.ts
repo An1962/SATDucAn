@@ -2,10 +2,7 @@ import { NextRequest, NextResponse } from 'next/server';
 import { prisma } from '@/lib/db';
 import { requireRole } from '@/lib/auth';
 
-export async function GET(
-  _req: NextRequest,
-  context: { params: Promise<{ id: string }> },
-) {
+export async function GET(_req: NextRequest, context: { params: Promise<{ id: string }> }) {
   const auth = await requireRole(['admin', 'ta']);
   if (auth.error) return auth.error;
 
@@ -39,7 +36,11 @@ export async function GET(
       select: { id: true, title: true, section: true, enableDesmos: true, trackTabSwitch: true },
       orderBy: { createdAt: 'desc' },
     }),
-    prisma.class.findMany({ select: { id: true, name: true }, orderBy: { createdAt: 'desc' } }),
+    prisma.class.findMany({
+      where: { status: 'active' },
+      select: { id: true, name: true },
+      orderBy: { createdAt: 'desc' },
+    }),
   ]);
 
   if (!course) {
@@ -62,7 +63,19 @@ export async function GET(
         include: {
           student: { select: { id: true, fullName: true, email: true } },
           answers: {
-            include: { question: { select: { id: true, orderIndex: true, stemHtml: true } } },
+            include: {
+              question: {
+                select: {
+                  id: true,
+                  orderIndex: true,
+                  stemHtml: true,
+                  correctAnswer: true,
+                  stimulusHtml: true,
+                  optionsJson: true,
+                  module: { select: { moduleIndex: true } },
+                },
+              },
+            },
           },
         },
         orderBy: { submittedAt: 'desc' },
@@ -78,10 +91,7 @@ export async function GET(
   });
 }
 
-export async function PATCH(
-  req: NextRequest,
-  context: { params: Promise<{ id: string }> },
-) {
+export async function PATCH(req: NextRequest, context: { params: Promise<{ id: string }> }) {
   const auth = await requireRole(['admin', 'ta']);
   if (auth.error) return auth.error;
 
@@ -93,7 +103,9 @@ export async function PATCH(
     if (target === 'section') {
       const updated = await prisma.courseSection.update({
         where: { id },
-        data: { status: String(body?.status || 'archived') },
+        data: body.title
+          ? { title: String(body.title).trim() }
+          : { status: String(body?.status || 'archived') },
       });
       return NextResponse.json({ section: updated });
     }
@@ -121,6 +133,19 @@ export async function PATCH(
       return NextResponse.json({ ok: true });
     }
 
+    if (
+      Array.isArray(body.categories) &&
+      body.categories.length <= 50 &&
+      body.categories.every(
+        (t: { key: string; label: string }) => /^[a-z0-9_-]+$/.test(t.key) && t.label?.trim(),
+      )
+    ) {
+      await prisma.course.update({
+        where: { id },
+        data: { categoriesJson: JSON.stringify(body.categories) },
+      });
+      return NextResponse.json({ ok: true });
+    }
     const updated = await prisma.course.update({
       where: { id },
       data: {

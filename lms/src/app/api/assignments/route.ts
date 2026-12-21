@@ -1,3 +1,4 @@
+import { catalog, standalone } from '@/lib/access';
 import { NextRequest, NextResponse } from 'next/server';
 import { prisma } from '@/lib/db';
 import { requireAuth, requireRole } from '@/lib/auth';
@@ -9,22 +10,11 @@ export async function GET(req: NextRequest) {
   const { user } = auth;
   const classIdFilter = req.nextUrl.searchParams.get('classId');
 
-  const whereClause =
-    user.role === 'admin'
-      ? classIdFilter
-        ? { classId: classIdFilter }
-        : {}
-      : {
-          ...(classIdFilter ? { classId: classIdFilter } : {}),
-          class: {
-            members: {
-              some: { userId: user.id },
-            },
-          },
-        };
+  const whereClause = classIdFilter ? { classId: classIdFilter } : {};
 
+  const access = user.role === 'student' ? await catalog(user.id) : null;
   const assignments = await prisma.assignment.findMany({
-    where: whereClause,
+    where: access ? { ...access.filter, ...(classIdFilter ? { classId: classIdFilter } : {}) } : whereClause,
     include: {
       class: { select: { id: true, name: true } },
       exam: {
@@ -45,6 +35,17 @@ export async function GET(req: NextRequest) {
         user.role === 'student'
           ? {
               where: { studentId: user.id },
+              select: {
+                id: true,
+                status: true,
+                startedAt: true,
+                submittedAt: true,
+                manualScore: true,
+                totalScore: true,
+                rawCorrect: true,
+                rawTotal: true,
+                taFeedback: true,
+              },
               orderBy: { startedAt: 'desc' },
             }
           : {
@@ -57,6 +58,45 @@ export async function GET(req: NextRequest) {
     orderBy: { createdAt: 'desc' },
   });
 
+  if (access) {
+    const rows = assignments.map((a) => {
+      const task = access.tasks.find((t) => t.assignmentId === a.id);
+      const course = access.lessons.find((l) => l.assignmentId === a.id)?.section.course.title;
+      const now = new Date();
+      return {
+        ...a,
+        dueAt: task?.deadline ?? a.dueAt,
+        class: { ...a.class, name: course || a.class.name },
+        locked:
+          a.openAt > now
+            ? 'Chưa đến giờ mở'
+            : (a.closeAt && a.closeAt <= now) || (task?.lockAfter && task.deadline <= now)
+              ? 'Đã khóa sau hạn'
+              : '',
+        assigned: !!task || !course,
+      };
+    });
+    if (req.nextUrl.searchParams.has('reminders'))
+      return NextResponse.json({
+        assignments: rows
+          .filter((a) => a.dueAt && a.dueAt > new Date())
+          .map(({ id, title, dueAt, locked, attempts }) => ({
+            id,
+            title,
+            dueAt,
+            locked,
+            attempts: attempts.map((t) => ({ status: t.status })),
+          })),
+      });
+    const practice = req.nextUrl.searchParams.has('library')
+      ? (await standalone(user.id)).map(({ id, title, section }) => ({
+          id: 'practice-' + id,
+          title,
+          section,
+        }))
+      : [];
+    return NextResponse.json({ assignments: rows, practice });
+  }
   return NextResponse.json({ assignments });
 }
 

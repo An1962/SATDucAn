@@ -31,24 +31,28 @@ export async function POST(
     return NextResponse.json({ error: 'Không tìm thấy câu hỏi cần thay thế trong đề.' }, { status: 404 });
   }
 
-  const result = await prisma.$transaction(async (tx) => {
-    const savedOrder = targetQ.orderIndex;
-    const targetModuleId = targetQ.moduleId;
-    const removeRes = await safeRemoveQuestion(tx, questionId);
-    // Shift questions at >= savedOrder down by 1 so the replacement lands at exact savedOrder
-    const remaining = await tx.question.findMany({
-      where: { moduleId: targetModuleId, isArchived: false },
-      orderBy: [{ orderIndex: 'asc' }, { id: 'asc' }],
-      select: { id: true, orderIndex: true },
-    });
-    const insertIdx = Math.max(0, Math.min(savedOrder, remaining.length));
-    await tx.question.updateMany({
-      where: { moduleId: targetModuleId, isArchived: false, orderIndex: { gte: insertIdx } },
-      data: { orderIndex: { increment: 1 } },
-    });
-    const replacement = await cloneQuestionToModule(tx, sourceQuestionId, targetModuleId, insertIdx);
-    return { replacement, removedAction: removeRes.action };
-  });
-
-  return NextResponse.json(result, { status: 201 });
+  try {
+    const result = await prisma.$transaction(
+      async (tx) => {
+        const current = await tx.question.findFirstOrThrow({
+          where: { id: questionId, isArchived: false, module: { examId } },
+        });
+        const replacement = await cloneQuestionToModule(
+          tx,
+          sourceQuestionId,
+          current.moduleId,
+          current.orderIndex,
+        );
+        const removed = await safeRemoveQuestion(tx, questionId, false);
+        return { replacement, removedAction: removed.action };
+      },
+      { isolationLevel: 'Serializable', timeout: 20000 },
+    );
+    return NextResponse.json(result, { status: 201 });
+  } catch {
+    return NextResponse.json(
+      { error: 'Câu hỏi đã thay đổi hoặc kết nối bị gián đoạn. Hãy tải lại đề và chọn lại câu.' },
+      { status: 409 },
+    );
+  }
 }

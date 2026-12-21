@@ -2635,6 +2635,7 @@ mjx-container, mjx-container * { font-family:initial !important; }
   function safeImageSource(value) {
     const source = String(value || '').trim();
     if (/^data:image\/(?:png|jpe?g|gif|webp);base64,[a-z0-9+/\r\n]*={0,2}$/i.test(source)) return source.replace(/[\r\n]/g, '');
+    if (/^\/api\/uploads\/[\w-]+\.(?:png|jpe?g|gif|webp|svg)$/i.test(source)) return source;
     if (!/^https?:\/\//i.test(source)) return '';
     try {
       const url = new URL(source);
@@ -2655,6 +2656,20 @@ mjx-container, mjx-container * { font-family:initial !important; }
       if (node.nodeType === 3) { destination.appendChild(document.createTextNode(node.data)); return; }
       if (node.nodeType !== 1) return;
       const tag = node.localName.toLowerCase();
+      if (window.satLmsCanEdit && node.namespaceURI === 'http://www.w3.org/2000/svg') {
+        // Only static shapes, labels and local references in SAT diagrams.
+        if (!/^(svg|title|desc|g|defs|marker|path|line|polyline|polygon|rect|ellipse|circle|text|tspan|clippath|lineargradient|radialgradient|stop|use)$/.test(tag)) return;
+        const shape = document.createElementNS(node.namespaceURI, node.localName);
+        for (const {name, value} of Array.from(node.attributes)) {
+          if (!/^(id|viewBox|width|height|x|y|x1|y1|x2|y2|cx|cy|r|rx|ry|d|dx|dy|points|transform|orient|markerWidth|markerHeight|markerUnits|refX|refY|marker-start|marker-end|text-anchor|dominant-baseline|font-size|font-weight|font-family|font-style|opacity|stroke|stroke-width|stroke-dasharray|stroke-linecap|stroke-linejoin|fill|fill-rule|fill-opacity|clip-path|offset|stop-color|preserveAspectRatio|href)$/.test(name)) continue;
+          if (name === 'href' && !/^#[\w-]+$/.test(value)) continue;
+          if (/url\s*\(/i.test(value) && !/^url\(#[\w-]+\)$/.test(value)) continue;
+          shape.setAttribute(name, value);
+        }
+        Array.from(node.childNodes).forEach(child => appendClean(child, shape, depth + 1));
+        destination.appendChild(shape);
+        return;
+      }
       if (DISCARD.has(tag) || node.namespaceURI !== 'http://www.w3.org/1999/xhtml') return;
       if (!ALLOWED.has(tag)) {
         Array.from(node.childNodes).forEach(child => appendClean(child, destination, depth + 1));
@@ -2662,6 +2677,7 @@ mjx-container, mjx-container * { font-family:initial !important; }
         return;
       }
       const clean = document.createElement(tag);
+      if (tag === 'table') clean.className = 'da-imported-table';
       if (tag === 'img') {
         const src = safeImageSource(node.getAttribute('src'));
         if (!src) {
@@ -3456,7 +3472,7 @@ mjx-container, mjx-container * { font-family:initial !important; }
                     <div class="sat-option-wrapper">
                         <div class="${cls}" onclick="${isReviewMode ? '' : `selectOption('${opt}')`}" id="opt-row-${opt}" role="radio" data-option="${opt}" tabindex="${isReviewMode ? '-1' : '0'}" aria-label="Lựa chọn ${opt}" aria-checked="${u === opt}" aria-disabled="${isReviewMode}">
                             <div class="sat-circle">${opt}</div>
-                            <div class="opt-text-body flex-1 pt-0.5 font-sat text-[var(--sat-font-size)] text-slate-900">${q.options[opt]}</div>
+                            <div class="opt-text-body flex-1 pt-0.5 font-sat text-[var(--sat-font-size)] text-slate-900">${window.satLmsCanEdit ? '' : q.options[opt]}</div>
                             ${statusTag}
                         </div>
                         ${!isReviewMode ? `
@@ -3487,7 +3503,15 @@ mjx-container, mjx-container * { font-family:initial !important; }
                 </div>`;
             }
 
-            setMathContent(area, html);
+            if (window.satLmsCanEdit) {
+                // LMS MathContent sanitizes subject matter. Keep the trusted form controls separate.
+                area.innerHTML = html;
+                for (const row of area.querySelectorAll('[data-option]')) {
+                    setMathContent(row.querySelector('.opt-text-body'), SatUtils.sanitizeHTML(q.options[row.dataset.option]));
+                }
+            } else {
+                setMathContent(area, html);
+            }
             area.classList.toggle('elim-mode-on', isEliminatorMode && !isReviewMode);
 
             // Explanations in Review Mode
@@ -4584,6 +4608,7 @@ mjx-container, mjx-container * { font-family:initial !important; }
     catch (_) { warnAttemptStorage(); return false; }
   }
   function guardAttemptMutation() {
+    if (window.satLmsCanEdit) return window.satLmsCanEdit();
     if (!live || isReviewMode || blocked || submitting) return false;
     if (!ownsRecord(readAttemptRecord())) return stopForOwnership();
     if (Date.now() >= deadline) {

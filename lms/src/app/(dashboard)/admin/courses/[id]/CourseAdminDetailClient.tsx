@@ -1,10 +1,10 @@
 'use client';
 
+import { MathContent } from '@/components/MathContent';
 import Link from 'next/link';
 import { useEffect, useMemo, useState } from 'react';
 import * as XLSX from 'xlsx';
-import { MathContent } from '@/components/MathContent';
-import { SatParser } from '@/lib/sat/parser';
+import { ExamImport } from '@/components/admin/ExamImport';
 
 const CATEGORY_TABS = [
   { key: 'diagnostic', label: '1. Diagnostic' },
@@ -49,6 +49,7 @@ interface SectionItem {
 }
 
 interface CourseDetail {
+  categoriesJson: string;
   id: string;
   title: string;
   slug: string;
@@ -81,14 +82,26 @@ interface AttemptItem {
   answers: Array<{
     questionId: string;
     isCorrect: boolean;
-    question: { id: string; orderIndex: number; stemHtml: string };
+    userAnswer: string;
+    timeSpentSec: number;
+    question: {
+      id: string;
+      orderIndex: number;
+      stemHtml: string;
+      correctAnswer: string;
+      stimulusHtml: string;
+      optionsJson: string;
+      module: { moduleIndex: number };
+    };
   }>;
 }
 
 export function CourseAdminDetailClient({ courseId }: { courseId: string }) {
   const [mainTab, setMainTab] = useState<'info' | 'curriculum' | 'results' | 'progress'>('curriculum');
   const [course, setCourse] = useState<CourseDetail | null>(null);
-  const [allInstructors, setAllInstructors] = useState<Array<{ id: string; fullName: string; roleBadge: string }>>([]);
+  const [allInstructors, setAllInstructors] = useState<
+    Array<{ id: string; fullName: string; roleBadge: string }>
+  >([]);
   const [allExams, setAllExams] = useState<Array<{ id: string; title: string; section: string }>>([]);
   const [attempts, setAttempts] = useState<AttemptItem[]>([]);
   const [statusMsg, setStatusMsg] = useState('');
@@ -117,9 +130,7 @@ export function CourseAdminDetailClient({ courseId }: { courseId: string }) {
   const [examSearchFilter, setExamSearchFilter] = useState('');
   const [inlineExamTitle, setInlineExamTitle] = useState('');
   const [inlineExamSection, setInlineExamSection] = useState<'math' | 'rw' | 'full'>('math');
-  const [inlineTextSource, setInlineTextSource] = useState('');
-  const [inlineStagedJson, setInlineStagedJson] = useState<Record<string, unknown> | null>(null);
-  const [inlinePreviewQs, setInlinePreviewQs] = useState<Array<{ type: string; stimulus: string; stem: string; correct: string }>>([]);
+
   const [inlineBusy, setInlineBusy] = useState(false);
 
   async function loadDetail() {
@@ -128,6 +139,14 @@ export function CourseAdminDetailClient({ courseId }: { courseId: string }) {
     const data = await res.json();
     const c: CourseDetail = data.course;
     setCourse(c);
+    if (!course) {
+      const id = new URLSearchParams(window.location.search).get('lessonId');
+      const section = c.sections.find((s) => s.lessons.some((l) => l.id === id));
+      if (section) {
+        setCatTab(section.categoryTab);
+        setEditingLesson(section.lessons.find((l) => l.id === id)!);
+      }
+    }
     setAllInstructors(data.allInstructors || []);
     setAllExams(data.allExams || []);
     setAttempts(data.attempts || []);
@@ -174,87 +193,6 @@ export function CourseAdminDetailClient({ courseId }: { courseId: string }) {
     ]);
     setStatusMsg('Đã lưu thông tin khóa học & danh sách giảng viên!');
     loadDetail();
-  }
-
-  async function handleInlineExamFile(e: React.ChangeEvent<HTMLInputElement>) {
-    const file = e.target.files?.[0];
-    if (!file || !editingLesson) return;
-    setInlineBusy(true);
-    try {
-      if (file.name.toLowerCase().endsWith('.docx')) {
-        const fd = new FormData();
-        fd.append('file', file);
-        fd.append('title', inlineExamTitle.trim() || editingLesson.title);
-        fd.append('section', inlineExamSection === 'rw' ? 'rw' : 'math');
-        fd.append('enableDesmos', String(editingLesson.enableDesmos));
-        fd.append('trackTabSwitch', String(editingLesson.trackTabSwitch));
-        const res = await fetch('/api/exams/import', { method: 'POST', body: fd });
-        const d = await res.json();
-        if (res.ok && d.exam) {
-          setAllExams((prev) => [{ id: d.exam.id, title: d.exam.title, section: d.exam.section }, ...prev]);
-          if (!(await saveLesson({ ...editingLesson, examId: d.exam.id }))) return;
-          setExamSourceMode('existing');
-          setStatusMsg(`Đã tải đề Word "${d.exam.title}" và gắn thẳng vào bài học!`);
-        } else {
-          setStatusMsg(d.error || 'Lỗi đọc file .docx.');
-        }
-      } else {
-        const content = await file.text();
-        const parsed = JSON.parse(content);
-        const list = Array.isArray(parsed) ? parsed : parsed?.questions || [];
-        setInlineStagedJson(Array.isArray(parsed) ? { questions: parsed } : parsed);
-        setInlinePreviewQs(list.slice(0, 8));
-        setStatusMsg(`Đã đọc ${list.length} câu từ JSON. Bấm "Tạo & Gắn đề vào bài học" để lưu.`);
-      }
-    } catch {
-      setStatusMsg('File không hợp lệ.');
-    } finally {
-      setInlineBusy(false);
-      e.target.value = '';
-    }
-  }
-
-  async function handleCommitInlineUpload() {
-    if (!editingLesson) return;
-    setInlineBusy(true);
-    try {
-      const payload = inlineStagedJson
-        ? {
-            mode: 'json',
-            bank: inlineStagedJson,
-            title: inlineExamTitle.trim() || editingLesson.title,
-            section: inlineExamSection,
-            enableDesmos: editingLesson.enableDesmos,
-            trackTabSwitch: editingLesson.trackTabSwitch,
-          }
-        : {
-            mode: 'text',
-            title: inlineExamTitle.trim() || editingLesson.title,
-            section: inlineExamSection === 'rw' ? 'rw' : 'math',
-            source: inlineTextSource,
-            enableDesmos: editingLesson.enableDesmos,
-            trackTabSwitch: editingLesson.trackTabSwitch,
-          };
-      const res = await fetch('/api/exams/import', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(payload),
-      });
-      const d = await res.json();
-      if (res.ok && d.exam) {
-        setAllExams((prev) => [{ id: d.exam.id, title: d.exam.title, section: d.exam.section }, ...prev]);
-        if (!(await saveLesson({ ...editingLesson, examId: d.exam.id }))) return;
-        setInlineStagedJson(null);
-        setInlineTextSource('');
-        setInlinePreviewQs([]);
-        setExamSourceMode('existing');
-        setStatusMsg(`Đã tạo đề "${d.exam.title}" và gắn vào bài học!`);
-      } else {
-        setStatusMsg(d.error || 'Lỗi tạo đề.');
-      }
-    } finally {
-      setInlineBusy(false);
-    }
   }
 
   async function handleCreateInlineEmptyExam() {
@@ -370,7 +308,11 @@ export function CourseAdminDetailClient({ courseId }: { courseId: string }) {
     }
   }
 
-  async function handleReorder(kind: 'reorder_section' | 'reorder_lesson', id: string, direction: 'up' | 'down') {
+  async function handleReorder(
+    kind: 'reorder_section' | 'reorder_lesson',
+    id: string,
+    direction: 'up' | 'down',
+  ) {
     await fetch('/api/admin/courses', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
@@ -393,19 +335,40 @@ export function CourseAdminDetailClient({ courseId }: { courseId: string }) {
     return course.sections.flatMap((s) => s.lessons).filter((l) => Boolean(l.assignmentId));
   }, [course]);
 
+  const [latest, onlyLatest] = useState(true),
+    [nameFilter, find] = useState('');
+  const [details, inspect] = useState<AttemptItem | null>(null);
   const selectedAttempts = useMemo(() => {
-    if (!selectedAssignId) return [];
+    const seen = new Set<string>();
     return attempts
-      .filter((a) => a.assignmentId === selectedAssignId && (a.status === 'submitted' || a.status === 'graded'))
-      .sort((a, b) => (b.totalScore ?? b.rawCorrect) - (a.totalScore ?? a.rawCorrect));
-  }, [attempts, selectedAssignId]);
+      .filter((a) => {
+        if (
+          !a.submittedAt ||
+          (selectedAssignId !== 'all' && a.assignmentId !== selectedAssignId) ||
+          !(a.student.fullName + ' ' + a.student.email).toLowerCase().includes(nameFilter.toLowerCase())
+        )
+          return false;
+        const key = a.assignmentId + '/' + a.student.id;
+        if (latest && seen.has(key)) return false;
+        seen.add(key);
+        return true;
+      })
+      .sort(
+        (a, b) =>
+          (b.totalScore ?? b.manualScore ?? b.rawCorrect) - (a.totalScore ?? a.manualScore ?? a.rawCorrect),
+      );
+  }, [attempts, selectedAssignId, latest, nameFilter]);
 
   const resultStats = useMemo(() => {
     const count = selectedAttempts.length;
     if (!count) return { count: 0, maxScore: '—', avgScore: '—', hardestQuestion: '—' };
 
     const scores = selectedAttempts.map((a) =>
-      a.totalScore != null ? a.totalScore : a.rawTotal > 0 ? Math.round((a.rawCorrect / a.rawTotal) * 100) : a.manualScore ?? 0,
+      a.totalScore != null
+        ? a.totalScore
+        : a.rawTotal > 0
+          ? Math.round((a.rawCorrect / a.rawTotal) * 100)
+          : (a.manualScore ?? 0),
     );
     const maxScore = Math.max(...scores);
     const avgScore = Math.round(scores.reduce((x, y) => x + y, 0) / count);
@@ -435,6 +398,8 @@ export function CourseAdminDetailClient({ courseId }: { courseId: string }) {
   function exportResultsExcel() {
     const rows = selectedAttempts.map((a, idx) => ({
       'Xếp hạng': idx + 1,
+      Bài: assignmentLessons.find((l) => l.assignmentId === a.assignmentId)?.title,
+      'Email học sinh': a.student.email,
       'Học viên': a.student.fullName,
       Email: a.student.email,
       'Thời gian (giây)': a.elapsedSec,
@@ -479,6 +444,30 @@ export function CourseAdminDetailClient({ courseId }: { courseId: string }) {
     return <div className="p-8 text-center text-slate-500 text-sm">Đang tải chi tiết khóa học...</div>;
   }
 
+  const categories: { key: string; label: string }[] =
+    course.categoriesJson && course.categoriesJson !== '[]'
+      ? JSON.parse(course.categoriesJson)
+      : [...CATEGORY_TABS];
+  async function renameCategory(key?: string) {
+    const label = prompt(
+      key ? 'Đổi tên mục' : 'Thêm mục nội dung',
+      categories.find((c) => c.key === key)?.label || '',
+    )?.trim();
+    if (!label) return;
+    const next = key || 'group_' + Date.now();
+    const updated = key
+      ? categories.map((c) => (c.key === key ? { key, label } : c))
+      : [...categories, { key: next, label }];
+    const res = await fetch('/api/admin/courses/' + courseId, {
+      method: 'PATCH',
+      body: JSON.stringify({ categories: updated }),
+    });
+    if (res.ok) {
+      setCatTab(next);
+      setEditingLesson(null);
+      await loadDetail();
+    }
+  }
   const tabSections = course.sections.filter((s) => s.categoryTab === catTab);
 
   return (
@@ -611,11 +600,20 @@ export function CourseAdminDetailClient({ courseId }: { courseId: string }) {
           {mainTab === 'curriculum' && (
             <div className="space-y-4">
               <div className="flex flex-wrap gap-1.5">
-                {CATEGORY_TABS.map((t) => (
+                <button className="quiet" onClick={() => renameCategory()}>
+                  + Mục
+                </button>
+                <button className="quiet" onClick={() => renameCategory(catTab)}>
+                  Đổi tên mục
+                </button>
+                {categories.map((t) => (
                   <button
                     key={t.key}
                     type="button"
-                    onClick={() => setCatTab(t.key)}
+                    onClick={() => {
+                      setCatTab(t.key);
+                      setEditingLesson(null);
+                    }}
                     className={`px-3 py-1.5 rounded-lg text-xs font-bold cursor-pointer ${
                       catTab === t.key
                         ? 'bg-[#003366] text-[#FFD700]'
@@ -652,6 +650,21 @@ export function CourseAdminDetailClient({ courseId }: { courseId: string }) {
                     >
                       <div className="flex items-center justify-between gap-2">
                         <span className="font-bold text-xs text-[#003366] truncate">{sec.title}</span>
+                        <button
+                          title="Đổi tên chương"
+                          onClick={async () => {
+                            const title = prompt('Tên chương', sec.title)?.trim();
+                            if (title) {
+                              await fetch('/api/admin/courses/' + sec.id, {
+                                method: 'PATCH',
+                                body: JSON.stringify({ target: 'section', title }),
+                              });
+                              loadDetail();
+                            }
+                          }}
+                        >
+                          ✎
+                        </button>
                         <div className="flex items-center gap-1 shrink-0">
                           <button
                             type="button"
@@ -697,14 +710,15 @@ export function CourseAdminDetailClient({ courseId }: { courseId: string }) {
                               if (inlineBusy) return;
                               setExamSourceMode('existing');
                               setInlineExamTitle('');
-                              setInlineTextSource('');
-                              setInlineStagedJson(null);
-                              setInlinePreviewQs([]);
+
                               setEditingLesson(l);
                             }}
                           >
                             <span className="truncate pr-2">{l.title}</span>
-                            <div className="flex items-center gap-1 shrink-0" onClick={(e) => e.stopPropagation()}>
+                            <div
+                              className="flex items-center gap-1 shrink-0"
+                              onClick={(e) => e.stopPropagation()}
+                            >
                               <button
                                 type="button"
                                 onClick={async () => {
@@ -739,7 +753,8 @@ export function CourseAdminDetailClient({ courseId }: { courseId: string }) {
                 <div className="lg:col-span-7">
                   {!editingLesson ? (
                     <div className="p-8 rounded-xl border border-dashed border-slate-300 text-center text-slate-400 text-sm">
-                      Chọn một bài giảng bên trái (hoặc bấm + Bài) để chỉnh sửa nội dung, upload PDF, hẹn giờ &amp; nội quy thi.
+                      Chọn một bài giảng bên trái (hoặc bấm + Bài) để chỉnh sửa nội dung, upload PDF, hẹn giờ
+                      &amp; nội quy thi.
                     </div>
                   ) : (
                     <form
@@ -750,9 +765,7 @@ export function CourseAdminDetailClient({ courseId }: { courseId: string }) {
                         <h3 className="font-bold text-sm text-[#003366]">Chỉnh sửa Bài giảng</h3>
                         <select
                           value={editingLesson.status}
-                          onChange={(e) =>
-                            setEditingLesson({ ...editingLesson, status: e.target.value })
-                          }
+                          onChange={(e) => setEditingLesson({ ...editingLesson, status: e.target.value })}
                           className="px-2.5 py-1 border border-slate-300 rounded text-xs font-bold bg-white"
                         >
                           <option value="active">Đăng ngay (Active)</option>
@@ -767,9 +780,7 @@ export function CourseAdminDetailClient({ courseId }: { courseId: string }) {
                           <input
                             required
                             value={editingLesson.title}
-                            onChange={(e) =>
-                              setEditingLesson({ ...editingLesson, title: e.target.value })
-                            }
+                            onChange={(e) => setEditingLesson({ ...editingLesson, title: e.target.value })}
                             className="w-full px-3 py-2 border border-slate-300 rounded-lg text-xs bg-white"
                           />
                         </div>
@@ -863,7 +874,7 @@ export function CourseAdminDetailClient({ courseId }: { courseId: string }) {
 
                             {editingLesson.examId && (
                               <Link
-                                href={`/admin/exams/${editingLesson.examId}/edit?returnTo=${encodeURIComponent(`/admin/courses/${courseId}`)}`}
+                                href={`/admin/exams/${editingLesson.examId}/edit?returnTo=${encodeURIComponent(`/admin/courses/${courseId}?lessonId=${editingLesson.id}`)}`}
                                 className="px-3 py-1.5 rounded-lg bg-amber-500 text-slate-950 text-[11px] font-black hover:bg-amber-400"
                               >
                                 ✎ Chỉnh sửa nội dung đề thi (Danh sách câu hỏi)
@@ -891,7 +902,9 @@ export function CourseAdminDetailClient({ courseId }: { courseId: string }) {
                                   .filter((ex) =>
                                     !examSearchFilter.trim()
                                       ? true
-                                      : ex.title.toLowerCase().includes(examSearchFilter.trim().toLowerCase()),
+                                      : ex.title
+                                          .toLowerCase()
+                                          .includes(examSearchFilter.trim().toLowerCase()),
                                   )
                                   .map((ex) => (
                                     <option key={ex.id} value={ex.id}>
@@ -903,72 +916,22 @@ export function CourseAdminDetailClient({ courseId }: { courseId: string }) {
                           )}
 
                           {examSourceMode === 'upload' && (
-                            <div className="space-y-2.5 p-3 rounded-lg bg-slate-50 border border-slate-200 text-xs">
-                              <div className="grid grid-cols-3 gap-2">
-                                <input
-                                  value={inlineExamTitle}
-                                  onChange={(e) => setInlineExamTitle(e.target.value)}
-                                  placeholder="Tên mã đề mới (mặc định tên bài)..."
-                                  className="col-span-2 px-2.5 py-1.5 border border-slate-300 rounded bg-white"
-                                />
-                                <select
-                                  value={inlineExamSection}
-                                  onChange={(e) =>
-                                    setInlineExamSection(e.target.value as 'math' | 'rw' | 'full')
-                                  }
-                                  className="px-2 py-1.5 border border-slate-300 rounded bg-white"
-                                >
-                                  <option value="math">Math</option>
-                                  <option value="rw">RW</option>
-                                </select>
-                              </div>
-                              <div>
-                                <label className="block font-bold text-slate-600 mb-1">
-                                  Upload file Word (.docx) hoặc JSON v5:
-                                </label>
-                                <input
-                                  type="file"
-                                  accept=".docx,.json,application/json,application/vnd.openxmlformats-officedocument.wordprocessingml.document"
-                                  disabled={inlineBusy}
-                                  onChange={handleInlineExamFile}
-                                  className="block w-full text-xs"
-                                />
-                              </div>
-                              <textarea
-                                rows={3}
-                                value={inlineTextSource}
-                                onChange={(e) => {
-                                  setInlineTextSource(e.target.value);
-                                  setInlineStagedJson(null);
-                                  setInlinePreviewQs(
-                                    e.target.value.trim()
-                                      ? SatParser.parse(e.target.value).questions.slice(0, 6)
-                                      : [],
+                            <ExamImport
+                              key={editingLesson.id}
+                              title={editingLesson.title}
+                              onBusy={setInlineBusy}
+                              desmos={editingLesson.enableDesmos}
+                              track={editingLesson.trackTabSwitch}
+                              onSaved={async (exam) => {
+                                setAllExams((prev) => [exam, ...prev]);
+                                const linked = await saveLesson({ ...editingLesson, examId: exam.id });
+                                setExamSourceMode('existing');
+                                if (linked)
+                                  setStatusMsg(
+                                    'Đã lưu đề. Chọn Chỉnh sửa nội dung đề thi để kiểm tra từng câu.',
                                   );
-                                }}
-                                placeholder="Hoặc dán text SatParser (Câu 1: ...) để xem trước..."
-                                className="w-full px-2.5 py-1.5 border border-slate-300 rounded font-mono text-[11px] bg-white"
-                              />
-                              {inlinePreviewQs.length > 0 && (
-                                <div className="max-h-40 overflow-y-auto space-y-1.5 bg-white p-2 rounded border border-slate-200">
-                                  {inlinePreviewQs.map((pq, idx) => (
-                                    <div key={idx} className="text-[11px] border-b border-slate-100 pb-1">
-                                      <b>Câu {idx + 1}:</b> <MathContent html={pq.stem} />
-                                    </div>
-                                  ))}
-                                </div>
-                              )}
-                              {(inlineStagedJson || inlineTextSource.trim()) && (
-                                <button
-                                  type="button"
-                                  disabled={inlineBusy}
-                                  onClick={handleCommitInlineUpload}
-                                  className="px-3.5 py-2 rounded-lg bg-emerald-600 text-white font-bold"
-                                >
-                                  {inlineBusy ? 'Đang tạo...' : 'Tạo & Gắn đề vào bài học'}
-                                </button>
-                              )}
-                            </div>
+                              }}
+                            />
                           )}
 
                           {examSourceMode === 'empty' && (
@@ -1098,9 +1061,7 @@ export function CourseAdminDetailClient({ courseId }: { courseId: string }) {
                           <input
                             type="datetime-local"
                             value={
-                              editingLesson.resultReleaseAt
-                                ? editingLesson.resultReleaseAt.slice(0, 16)
-                                : ''
+                              editingLesson.resultReleaseAt ? editingLesson.resultReleaseAt.slice(0, 16) : ''
                             }
                             onChange={(e) =>
                               setEditingLesson({
@@ -1128,6 +1089,26 @@ export function CourseAdminDetailClient({ courseId }: { courseId: string }) {
             <div className="grid grid-cols-1 lg:grid-cols-12 gap-5">
               <div className="lg:col-span-4 space-y-2">
                 <div className="text-xs font-bold text-slate-500 uppercase">Chọn bài kiểm tra</div>
+                <input
+                  className="control w-full"
+                  placeholder="Tên hoặc email học sinh"
+                  value={nameFilter}
+                  onChange={(e) => find(e.target.value)}
+                />
+                <select
+                  className="control w-full"
+                  value={String(latest)}
+                  onChange={(e) => onlyLatest(e.target.value === 'true')}
+                >
+                  <option value="true">Lần nộp gần nhất từng bài</option>
+                  <option value="false">Tất cả lượt nộp</option>
+                </select>
+                <button
+                  className={selectedAssignId === 'all' ? 'action' : 'quiet'}
+                  onClick={() => setSelectedAssignId('all')}
+                >
+                  Tất cả bài kiểm tra
+                </button>
                 {assignmentLessons.map((l) => (
                   <button
                     key={l.id}
@@ -1160,9 +1141,7 @@ export function CourseAdminDetailClient({ courseId }: { courseId: string }) {
                   </div>
                   <div className="p-3.5 rounded-xl bg-red-50 border border-red-200">
                     <div className="text-[11px] font-bold text-red-700">Câu sai nhiều nhất</div>
-                    <div className="text-xs font-black text-red-800 mt-1">
-                      {resultStats.hardestQuestion}
-                    </div>
+                    <div className="text-xs font-black text-red-800 mt-1">{resultStats.hardestQuestion}</div>
                   </div>
                 </div>
 
@@ -1195,8 +1174,26 @@ export function CourseAdminDetailClient({ courseId }: { courseId: string }) {
                             <Link href={`/admin/students/${a.student.id}`} className="hover:underline">
                               {a.student.fullName}
                             </Link>
+                            <div>{a.student.email}</div>
+                            <div>
+                              {assignmentLessons.find((l) => l.assignmentId === a.assignmentId)?.title}
+                            </div>
                           </td>
-                          <td className="p-2.5">{a.elapsedSec}s</td>
+                          <td className="p-2.5">
+                            {a.elapsedSec}s ·{' '}
+                            {
+                              attempts.filter(
+                                (t) =>
+                                  t.assignmentId === a.assignmentId &&
+                                  t.student.id === a.student.id &&
+                                  t.submittedAt,
+                              ).length
+                            }{' '}
+                            lượt<div>{a.submittedAt && new Date(a.submittedAt).toLocaleString('vi-VN')}</div>
+                            <button className="quiet" onClick={() => inspect(a)}>
+                              Xem bài làm
+                            </button>
+                          </td>
                           <td className="p-2.5">
                             <span
                               className={`px-2 py-0.5 rounded font-bold ${
@@ -1209,9 +1206,11 @@ export function CourseAdminDetailClient({ courseId }: { courseId: string }) {
                             </span>
                           </td>
                           <td className="p-2.5 font-bold text-[#003366]">
-                            {a.totalScore != null
-                              ? `${a.totalScore}/800 (${a.rawCorrect}/${a.rawTotal})`
-                              : `${a.rawCorrect}/${a.rawTotal}`}
+                            {a.manualScore != null
+                              ? a.manualScore + '/10'
+                              : a.totalScore != null
+                                ? `${a.totalScore}/800 (${a.rawCorrect}/${a.rawTotal})`
+                                : `${a.rawCorrect}/${a.rawTotal}`}
                           </td>
                         </tr>
                       ))}
@@ -1222,6 +1221,48 @@ export function CourseAdminDetailClient({ courseId }: { courseId: string }) {
             </div>
           )}
 
+          {details && (
+            <div className="fixed inset-0 bg-slate-950/50 z-50 p-4 overflow-auto" role="dialog">
+              <section className="panel mx-auto max-w-3xl">
+                <header className="bar sticky top-0 bg-white p-3 z-10">
+                  <h2>
+                    {details.student.fullName} · {details.elapsedSec}s
+                  </h2>
+                  <button className="action ml-auto" onClick={() => inspect(null)}>
+                    Đóng
+                  </button>
+                </header>
+                {[...details.answers]
+                  .sort(
+                    (a, b) =>
+                      a.question.module.moduleIndex - b.question.module.moduleIndex ||
+                      a.question.orderIndex - b.question.orderIndex,
+                  )
+                  .map((a) => (
+                    <article className="border-t py-5 space-y-2" key={a.questionId}>
+                      <b>
+                        Module {a.question.module.moduleIndex} · Câu {a.question.orderIndex + 1} ·{' '}
+                        {a.timeSpentSec ? a.timeSpentSec + 's' : 'Chưa ghi nhận thời gian'}
+                      </b>
+                      <MathContent html={a.question.stimulusHtml} />
+                      <MathContent html={a.question.stemHtml} />
+                      {Object.entries(JSON.parse(a.question.optionsJson || '{}')).map(([k, v]) =>
+                        v ? (
+                          <div key={k} className="bar">
+                            <b>{k}</b>
+                            <MathContent html={String(v)} />
+                          </div>
+                        ) : null,
+                      )}
+                      <p className={a.isCorrect ? 'text-green-700' : 'text-red-700'}>
+                        Đã chọn {a.userAnswer || 'Bỏ qua'} · Đáp án đúng {a.question.correctAnswer}
+                      </p>
+                    </article>
+                  ))}
+                {!details.answers.length && <a href="/ta/assignments">Mở bài nộp thủ công</a>}
+              </section>
+            </div>
+          )}
           {/* TAB 4: TIẾN ĐỘ */}
           {mainTab === 'progress' && (
             <div className="space-y-4">

@@ -1,7 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { prisma } from '@/lib/db';
 import { requireRole } from '@/lib/auth';
-import { isPostgresEnv } from '@/lib/sat/question-bank';
+import { fields, searchable } from '@/lib/sat/search';
 
 export async function GET(req: NextRequest) {
   const auth = await requireRole(['admin', 'ta']);
@@ -15,11 +15,8 @@ export async function GET(req: NextRequest) {
   const difficulty = (sp.get('difficulty') || '').trim(); // easy | medium | hard
   const examId = (sp.get('examId') || '').trim();
   const page = Math.max(1, Number(sp.get('page')) || 1);
-  const limit = Math.min(50, Math.max(5, Number(sp.get('limit')) || 20));
 
-  const useInsensitive = isPostgresEnv();
-  const containsFilter = (val: string) =>
-    useInsensitive ? { contains: val, mode: 'insensitive' as const } : { contains: val };
+  const limit = Math.min(50, Math.max(5, Number(sp.get('limit')) || 20));
 
   const where: Record<string, unknown> = {
     isArchived: false,
@@ -39,15 +36,41 @@ export async function GET(req: NextRequest) {
   }
 
   if (q) {
-    where.OR = [
-      { stimulusHtml: containsFilter(q) },
-      { stemHtml: containsFilter(q) },
-      { optionsJson: containsFilter(q) },
-      { correctAnswer: containsFilter(q) },
-      { explPassageHtml: containsFilter(q) },
-      { explAnswerHtml: containsFilter(q) },
-      { skill: containsFilter(q) },
-    ];
+    const scope = sp.getAll('field');
+    const keys = Object.entries(fields)
+      .filter(([k]) => !scope.length || scope.includes(k))
+      .flatMap(([, v]) => [...v]);
+    const term = searchable(q);
+    const ids: string[] = [];
+    let cursor: string | undefined;
+    do {
+      const rows = await prisma.question.findMany({
+        where,
+        orderBy: { id: 'asc' },
+        take: 300,
+        ...(cursor ? { cursor: { id: cursor }, skip: 1 } : {}),
+        select: {
+          id: true,
+          stimulusHtml: true,
+          stemHtml: true,
+          optionsJson: true,
+          correctAnswer: true,
+          explPassageHtml: true,
+          explAnswerHtml: true,
+          skill: true,
+        },
+      });
+      for (const row of rows) {
+        if (
+          keys.some((k) =>
+            searchable(k === 'optionsJson' ? row[k].replace(/\\\\/g, '\\') : row[k]).includes(term),
+          )
+        )
+          ids.push(row.id);
+      }
+      cursor = rows.length === 300 ? rows[299].id : undefined;
+    } while (cursor);
+    where.id = { in: ids };
   }
 
   const [total, items, skillRows, exams] = await Promise.all([

@@ -8,7 +8,7 @@ export async function GET() {
 
   const { user } = auth;
   const whereClause =
-    user.role === 'admin'
+    user.role !== 'student'
       ? {}
       : {
           members: {
@@ -17,15 +17,25 @@ export async function GET() {
         };
 
   const classes = await prisma.class.findMany({
-    where: whereClause,
+    where: { ...whereClause, status: 'active' },
     include: {
-      members: {
-        include: {
-          user: {
-            select: { id: true, email: true, fullName: true, role: true, parentPhone: true, parentEmail: true },
-          },
-        },
-      },
+      members:
+        user.role === 'student'
+          ? false
+          : {
+              include: {
+                user: {
+                  select: {
+                    id: true,
+                    email: true,
+                    fullName: true,
+                    role: true,
+                    parentPhone: true,
+                    parentEmail: true,
+                  },
+                },
+              },
+            },
       _count: {
         select: { assignments: true },
       },

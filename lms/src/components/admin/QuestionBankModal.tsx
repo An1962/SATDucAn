@@ -1,5 +1,6 @@
 'use client';
 
+import { SearchFields } from '@/components/admin/SearchFields';
 import { useCallback, useEffect, useState } from 'react';
 import { escapeHTML } from '@/lib/sat/sanitizer';
 import { MathContent } from '@/components/MathContent';
@@ -40,6 +41,7 @@ export function QuestionBankModal({
   onClose,
   onConfirm,
 }: QuestionBankModalProps) {
+  const [fields, setFields] = useState<string[]>([]);
   const [q, setQ] = useState('');
   const [section, setSection] = useState('');
   const [type, setType] = useState('');
@@ -57,34 +59,38 @@ export function QuestionBankModal({
   const [selected, setSelected] = useState<string[]>([]);
   const [submitting, setSubmitting] = useState(false);
 
-  const fetchBank = useCallback(async (signal: AbortSignal) => {
-    setLoading(true);
-    try {
-      const sp = new URLSearchParams();
-      if (q.trim()) sp.set('q', q.trim());
-      if (section) sp.set('section', section);
-      if (type) sp.set('type', type);
-      if (skill) sp.set('skill', skill);
-      if (difficulty) sp.set('difficulty', difficulty);
-      if (examId) sp.set('examId', examId);
-      sp.set('page', String(page));
-      sp.set('limit', '12');
+  const fetchBank = useCallback(
+    async (signal: AbortSignal) => {
+      setLoading(true);
+      try {
+        const sp = new URLSearchParams();
+        fields.forEach((field) => sp.append('field', field));
+        if (q.trim()) sp.set('q', q.trim());
+        if (section) sp.set('section', section);
+        if (type) sp.set('type', type);
+        if (skill) sp.set('skill', skill);
+        if (difficulty) sp.set('difficulty', difficulty);
+        if (examId) sp.set('examId', examId);
+        sp.set('page', String(page));
+        sp.set('limit', '12');
 
-      const res = await fetch(`/api/admin/questions?${sp.toString()}`, { signal });
-      const data = await res.json();
-      if (res.ok) {
-        setItems(data.questions || []);
-        setTotalPages(data.pagination?.totalPages || 1);
-        setTotal(data.pagination?.total || 0);
-        if (data.facets?.skills) setSkills(data.facets.skills);
-        if (data.facets?.exams) setExams(data.facets.exams);
+        const res = await fetch(`/api/admin/questions?${sp.toString()}`, { signal });
+        const data = await res.json();
+        if (res.ok) {
+          setItems(data.questions || []);
+          setTotalPages(data.pagination?.totalPages || 1);
+          setTotal(data.pagination?.total || 0);
+          if (data.facets?.skills) setSkills(data.facets.skills);
+          if (data.facets?.exams) setExams(data.facets.exams);
+        }
+      } catch {
+        if (!signal.aborted) setItems([]);
+      } finally {
+        if (!signal.aborted) setLoading(false);
       }
-    } catch {
-      if (!signal.aborted) setItems([]);
-    } finally {
-      if (!signal.aborted) setLoading(false);
-    }
-  }, [q, section, type, skill, difficulty, examId, page]);
+    },
+    [fields, q, section, type, skill, difficulty, examId, page],
+  );
 
   useEffect(() => {
     if (!open) return;
@@ -107,9 +113,7 @@ export function QuestionBankModal({
     if (mode === 'single') {
       setSelected([id]);
     } else {
-      setSelected((prev) =>
-        prev.includes(id) ? prev.filter((x) => x !== id) : [...prev, id],
-      );
+      setSelected((prev) => (prev.includes(id) ? prev.filter((x) => x !== id) : [...prev, id]));
     }
   }
 
@@ -149,6 +153,13 @@ export function QuestionBankModal({
 
         {/* Filters */}
         <div className="p-4 border-b border-slate-100 grid grid-cols-2 md:grid-cols-6 gap-2 bg-white">
+          <SearchFields
+            value={fields}
+            change={(v) => {
+              setFields(v);
+              setPage(1);
+            }}
+          />
           <input
             value={q}
             onChange={(e) => {
@@ -237,60 +248,63 @@ export function QuestionBankModal({
           ) : items.length === 0 ? (
             <div className="py-12 text-center text-sm text-slate-400">Không có câu hỏi nào khớp bộ lọc.</div>
           ) : (
-            items.filter((item) => item.id !== excludeId).map((item) => {
-              const isChecked = selected.includes(item.id);
-              return (
-                <div
-                  key={item.id}
-                  onClick={() => toggleId(item.id)}
-                  className={`cursor-pointer p-3.5 rounded-xl border transition ${
-                    isChecked
-                      ? 'bg-blue-50/70 border-blue-500 ring-1 ring-blue-500'
-                      : 'bg-white border-slate-200 hover:border-slate-300'
-                  }`}
-                >
-                  <div className="flex items-start gap-3">
-                    <input
-                      type={mode === 'single' ? 'radio' : 'checkbox'}
-                      checked={isChecked}
-                      onChange={() => toggleId(item.id)}
-                      onClick={(e) => e.stopPropagation()}
-                      className="mt-1"
-                    />
-                    <div className="flex-1 min-w-0 space-y-1.5 text-xs">
-                      <div className="flex flex-wrap items-center gap-1.5">
-                        <span className="px-2 py-0.5 rounded bg-slate-100 text-slate-700 font-semibold">
-                          {item.module.exam.title}
-                        </span>
-                        <span className="px-1.5 py-0.5 rounded bg-blue-100 text-blue-800 font-bold uppercase">
-                          {item.module.section}
-                        </span>
-                        <span className="px-1.5 py-0.5 rounded bg-indigo-50 text-indigo-700 font-bold uppercase">
-                          {item.type}
-                        </span>
-                        {item.skill && (
-                          <span className="px-1.5 py-0.5 rounded bg-amber-100 text-amber-900 font-medium">
-                            {item.skill}
+            items
+              .filter((item) => item.id !== excludeId)
+              .map((item) => {
+                const isChecked = selected.includes(item.id);
+                return (
+                  <div
+                    key={item.id}
+                    onClick={() => toggleId(item.id)}
+                    className={`cursor-pointer p-3.5 rounded-xl border transition ${
+                      isChecked
+                        ? 'bg-blue-50/70 border-blue-500 ring-1 ring-blue-500'
+                        : 'bg-white border-slate-200 hover:border-slate-300'
+                    }`}
+                  >
+                    <div className="flex items-start gap-3">
+                      <input
+                        type={mode === 'single' ? 'radio' : 'checkbox'}
+                        checked={isChecked}
+                        onChange={() => toggleId(item.id)}
+                        onClick={(e) => e.stopPropagation()}
+                        className="mt-1"
+                      />
+                      <div className="flex-1 min-w-0 space-y-1.5 text-xs">
+                        <div className="flex flex-wrap items-center gap-1.5">
+                          <span className="px-2 py-0.5 rounded bg-slate-100 text-slate-700 font-semibold">
+                            {item.module.exam.title}
                           </span>
-                        )}
-                        {item.difficulty && (
-                          <span className="px-1.5 py-0.5 rounded bg-emerald-50 text-emerald-700">
-                            {item.difficulty}
+                          <span className="px-1.5 py-0.5 rounded bg-blue-100 text-blue-800 font-bold uppercase">
+                            {item.module.section}
                           </span>
+                          <span className="px-1.5 py-0.5 rounded bg-indigo-50 text-indigo-700 font-bold uppercase">
+                            {item.type}
+                          </span>
+                          {item.skill && (
+                            <span className="px-1.5 py-0.5 rounded bg-amber-100 text-amber-900 font-medium">
+                              {item.skill}
+                            </span>
+                          )}
+                          {item.difficulty && (
+                            <span className="px-1.5 py-0.5 rounded bg-emerald-50 text-emerald-700">
+                              {item.difficulty}
+                            </span>
+                          )}
+                          <span className="ml-auto font-bold text-[#003366]">
+                            Đáp án:{' '}
+                            <MathContent className="inline" html={escapeHTML(item.correctAnswer || '—')} />
+                          </span>
+                        </div>
+                        {item.stimulusHtml && (
+                          <MathContent className="text-slate-600 line-clamp-3" html={item.stimulusHtml} />
                         )}
-                        <span className="ml-auto font-bold text-[#003366]">
-                          Đáp án: <MathContent className="inline" html={escapeHTML(item.correctAnswer || '—')} />
-                        </span>
+                        <MathContent className="font-semibold text-slate-900" html={item.stemHtml} />
                       </div>
-                      {item.stimulusHtml && (
-                        <MathContent className="text-slate-600 line-clamp-3" html={item.stimulusHtml} />
-                      )}
-                      <MathContent className="font-semibold text-slate-900" html={item.stemHtml} />
                     </div>
                   </div>
-                </div>
-              );
-            })
+                );
+              })
           )}
         </div>
 
@@ -330,8 +344,8 @@ export function QuestionBankModal({
               {submitting
                 ? 'Đang xử lý...'
                 : mode === 'single'
-                ? 'Thay thế bằng câu đã chọn'
-                : `Thêm ${selected.length} câu đã chọn`}
+                  ? 'Thay thế bằng câu đã chọn'
+                  : `Thêm ${selected.length} câu đã chọn`}
             </button>
           </div>
         </div>

@@ -5,7 +5,7 @@ import { StudentImportClient } from './StudentImportClient';
 export default async function AdminStudentImportPage() {
   const user = await getSessionUser();
   if (!user) redirect('/login');
-  if (user.role !== 'admin') redirect('/');
+  if (user.role === 'student') redirect('/');
 
-  return <StudentImportClient />;
+  return <StudentImportClient admin={user.role === 'admin'} />;
 }

@@ -53,11 +53,7 @@ function decodeXmlEntities(str: string): string {
 }
 
 function escapeHtml(str: string): string {
-  return str
-    .replace(/&/g, '&amp;')
-    .replace(/</g, '&lt;')
-    .replace(/>/g, '&gt;')
-    .replace(/"/g, '&quot;');
+  return str.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
 }
 
 /**
@@ -271,7 +267,7 @@ interface ExtractedBlock {
   underlinedOptionLetter: 'A' | 'B' | 'C' | 'D' | null;
 }
 
-export async function parseDocxBuffer(buffer: Buffer): Promise<DocxParseResult> {
+export async function parseDocxBuffer(buffer: Buffer, preview = false): Promise<DocxParseResult> {
   const zip = await JSZip.loadAsync(buffer);
   const docFile = zip.file('word/document.xml');
   if (!docFile) {
@@ -307,7 +303,9 @@ export async function parseDocxBuffer(buffer: Buffer): Promise<DocxParseResult> 
     const ext = mediaPath.split('.').pop()?.toLowerCase() || 'png';
     const mime = MIME_BY_EXT[ext] || 'image/png';
     const imgBuf = await imgFile.async('nodebuffer');
-    const { url } = await storeMediaBuffer(imgBuf, ext, mime);
+    const url = preview
+      ? 'data:' + mime + ';base64,' + imgBuf.toString('base64')
+      : (await storeMediaBuffer(imgBuf, ext, mime)).url;
     uploadedImageCache.set(rId, url);
     imagesExtracted++;
     return url;
@@ -438,7 +436,10 @@ export async function parseDocxBuffer(buffer: Buffer): Promise<DocxParseResult> 
       plainRows.push(cellPlains.join(' | '));
     }
 
-    const head = rowHtmls.length > 1 ? `<thead>${rowHtmls[0]}</thead><tbody>${rowHtmls.slice(1).join('')}</tbody>` : `<tbody>${rowHtmls.join('')}</tbody>`;
+    const head =
+      rowHtmls.length > 1
+        ? `<thead>${rowHtmls[0]}</thead><tbody>${rowHtmls.slice(1).join('')}</tbody>`
+        : `<tbody>${rowHtmls.join('')}</tbody>`;
     return {
       kind: 'table',
       plainText: plainRows.join('\n'),
@@ -477,7 +478,9 @@ export async function parseDocxBuffer(buffer: Buffer): Promise<DocxParseResult> 
   const warnings: string[] = [];
 
   let inSolutions = false;
-  let currentQ: (DocxParsedQuestion & { _bodyHtmls: string[]; _bodyPlains: string[]; _hasOptions: boolean }) | null = null;
+  let currentQ:
+    (DocxParsedQuestion & { _bodyHtmls: string[]; _bodyPlains: string[]; _hasOptions: boolean }) | null =
+    null;
   let currentSolQ: DocxParsedQuestion | null = null;
 
   function finalizeQuestion(q: NonNullable<typeof currentQ>) {
@@ -561,10 +564,7 @@ export async function parseDocxBuffer(buffer: Buffer): Promise<DocxParseResult> 
           currentQ._hasOptions = true;
           const optHtml = blk.html
             .replace(/^<p><u>([A-D][.):]?)<\/u>/, '<p>$1')
-            .replace(
-            /^(<p>(?:\s*<[^>]+>)*\s*)[A-D]\s*[.):]\s*(?:<\/u>\s*)?/u,
-            '$1',
-          );
+            .replace(/^(<p>(?:\s*<[^>]+>)*\s*)[A-D]\s*[.):]\s*(?:<\/u>\s*)?/u, '$1');
           currentQ.options[letter] = optHtml;
           if (blk.underlinedOptionLetter === letter) {
             currentQ.correct = letter;

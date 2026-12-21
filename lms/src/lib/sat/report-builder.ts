@@ -7,6 +7,7 @@ export async function createParentReportRecord(params: {
   studentId: string;
   periodLabel: string;
   taComment: string;
+  assignmentIds?: string[];
 }) {
   const attendanceRecords = await prisma.attendanceRecord.findMany({
     where: {
@@ -16,8 +17,11 @@ export async function createParentReportRecord(params: {
   });
   const attendance = calculateAttendanceRate(attendanceRecords.map((r) => r.status));
 
+  const tasks = await prisma.classTask.findMany({ where: { classId: params.classId } });
   const assignments = await prisma.assignment.findMany({
-    where: { classId: params.classId },
+    where: Array.isArray(params.assignmentIds)
+      ? { id: { in: params.assignmentIds.map(String) } }
+      : { OR: [{ classId: params.classId }, { id: { in: tasks.map((t) => t.assignmentId) } }] },
     include: {
       attempts: {
         where: { studentId: params.studentId, status: { in: ['submitted', 'graded'] } },

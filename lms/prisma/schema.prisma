@@ -18,6 +18,7 @@ model User {
   targetScore  Int?     @map("target_score")
   leadNote     String?  @map("lead_note")
   phone        String?
+  parentName String? @map("parent_name")
   parentPhone  String?  @map("parent_phone")
   parentEmail  String?  @map("parent_email")
   avatarUrl    String?  @map("avatar_url")
@@ -57,6 +58,9 @@ model ClassMember {
   classId    String   @map("class_id")
   userId     String   @map("user_id")
   memberRole String   @default("student") @map("member_role") // ta | student
+  tuitionPaid Boolean @default(false)
+  messengerJoined Boolean @default(false)
+  zaloJoined Boolean @default(false)
   joinedAt   DateTime @default(now()) @map("joined_at")
 
   class Class @relation(fields: [classId], references: [id], onDelete: Cascade)
@@ -334,6 +338,7 @@ model Course {
   description     String   @default("")
   isFree          Boolean  @default(false) @map("is_free")
   priceVnd        Int      @default(0) @map("price_vnd")
+  categoriesJson String @default("[]")
   showInstructors Boolean  @default(true) @map("show_instructors")
   status          String   @default("published") // draft | published | archived
   createdAt       DateTime @default(now()) @map("created_at")
@@ -420,6 +425,7 @@ model InstructorProfile {
   shortBio   String   @default("") @map("short_bio")
   bioHtml    String   @default("") @map("bio_html")
   avatarUrl  String?  @map("avatar_url")
+  userId String?
   isArchived Boolean  @default(false) @map("is_archived")
   createdAt  DateTime @default(now()) @map("created_at")
 
@@ -439,4 +445,35 @@ model CourseInstructor {
 
   @@unique([courseId, instructorId])
   @@map("course_instructors")
+}
+
+model ClassCourse {
+  classId String
+  courseId String
+  @@id([classId, courseId])
+}
+
+model ClassTask {
+  classId String
+  assignmentId String
+  deadline DateTime
+  lockAfter Boolean @default(false)
+  @@id([classId, assignmentId])
+}
+
+model QuestionIssue {
+  id String @id @default(cuid())
+  questionId String
+  studentId String
+  description String
+  response String @default("")
+  createdAt DateTime @default(now())
+  @@index([studentId])
+  @@index([questionId])
+}
+
+model SubmissionFile {
+  attemptId String @id
+  name String
+  content Bytes
 }

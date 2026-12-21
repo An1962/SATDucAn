@@ -1,6 +1,7 @@
 'use client';
 
 import Link from 'next/link';
+import { ClassPlan } from '@/components/admin/ClassPlan';
 import { useEffect, useState } from 'react';
 
 interface Member {
@@ -123,12 +124,14 @@ export function AdminClassesClient() {
   async function handleAddMember(e: React.FormEvent) {
     e.preventDefault();
     if (!selectedClassId) return;
+    const currentForm = e.currentTarget as HTMLFormElement;
     const res = await fetch(`/api/classes/${selectedClassId}/members`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({
         email: memberEmail,
         fullName: memberName,
+        password: new FormData(e.currentTarget as HTMLFormElement).get('newPassword'),
         memberRole,
         parentEmail,
         parentPhone,
@@ -136,6 +139,7 @@ export function AdminClassesClient() {
     });
     const data = await res.json();
     if (res.ok) {
+      currentForm.reset();
       setMemberEmail('');
       setMemberName('');
       setParentEmail('');
@@ -207,9 +211,35 @@ export function AdminClassesClient() {
         )}
       </div>
 
+      <div className="bar">
+        <b>Quản lý nhóm</b>
+        <select
+          value={selectedClassId}
+          onChange={(e) => {
+            setSelectedClassId(e.target.value);
+            setAssignClassId(e.target.value);
+          }}
+        >
+          {classes.map((c) => (
+            <option key={c.id} value={c.id}>
+              {c.name}
+            </option>
+          ))}
+        </select>
+      </div>
+      {selectedClassId && (
+        <ClassPlan
+          id={selectedClassId}
+          key={selectedClassId + '-' + classes.find((c) => c.id === selectedClassId)?.members.length}
+          refresh={refreshAll}
+        />
+      )}
       <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
         {/* Form 1: Create Class */}
-        <form onSubmit={handleCreateClass} className="bg-white p-5 rounded-xl border border-slate-200 shadow-sm space-y-3">
+        <form
+          onSubmit={handleCreateClass}
+          className="bg-white p-5 rounded-xl border border-slate-200 shadow-sm space-y-3"
+        >
           <h2 className="font-bold text-slate-800">1. Tạo lớp học mới</h2>
           <input
             required
@@ -236,7 +266,10 @@ export function AdminClassesClient() {
         </form>
 
         {/* Form 2: Add Member */}
-        <form onSubmit={handleAddMember} className="bg-white p-5 rounded-xl border border-slate-200 shadow-sm space-y-3">
+        <form
+          onSubmit={handleAddMember}
+          className="bg-white p-5 rounded-xl border border-slate-200 shadow-sm space-y-3"
+        >
           <h2 className="font-bold text-slate-800">2. Thêm Học sinh / Trợ giảng</h2>
           <select
             value={selectedClassId}
@@ -268,6 +301,13 @@ export function AdminClassesClient() {
             </select>
           </div>
           <input
+            className="control w-full"
+            type="password"
+            autoComplete="new-password"
+            placeholder="Mật khẩu nếu tạo mới (ít nhất 8 ký tự)"
+            name="newPassword"
+          />
+          <input
             value={memberName}
             onChange={(e) => setMemberName(e.target.value)}
             placeholder="Họ tên (bắt buộc nếu tạo mới)"
@@ -294,7 +334,10 @@ export function AdminClassesClient() {
         </form>
 
         {/* Form 3: Assign Homework */}
-        <form onSubmit={handleCreateAssignment} className="bg-white p-5 rounded-xl border border-slate-200 shadow-sm space-y-3">
+        <form
+          onSubmit={handleCreateAssignment}
+          className="bg-white p-5 rounded-xl border border-slate-200 shadow-sm space-y-3"
+        >
           <h2 className="font-bold text-slate-800">3. Giao đề / BTVN</h2>
           <select
             value={assignClassId}
@@ -372,14 +415,15 @@ export function AdminClassesClient() {
               {cls.scheduleText && <p className="text-xs text-slate-500 mt-1">{cls.scheduleText}</p>}
               <div className="mt-3 space-y-1">
                 {cls.members.map((m) => (
-                  <div key={m.id} className="text-xs flex items-center justify-between bg-white px-2.5 py-1.5 rounded border border-slate-200">
+                  <div
+                    key={m.id}
+                    className="text-xs flex items-center justify-between bg-white px-2.5 py-1.5 rounded border border-slate-200"
+                  >
                     <span>
                       <b className="uppercase text-[10px] text-slate-500 mr-1.5">[{m.memberRole}]</b>
                       {m.user.fullName} ({m.user.email})
                     </span>
-                    {m.user.parentEmail && (
-                      <span className="text-slate-400">PH: {m.user.parentEmail}</span>
-                    )}
+                    {m.user.parentEmail && <span className="text-slate-400">PH: {m.user.parentEmail}</span>}
                   </div>
                 ))}
               </div>

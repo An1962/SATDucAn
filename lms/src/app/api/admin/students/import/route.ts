@@ -5,13 +5,30 @@ import * as XLSX from 'xlsx';
 import { prisma } from '@/lib/db';
 import { requireRole } from '@/lib/auth';
 
-interface ImportRow {
-  full_name?: string;
-  email?: string;
-  phone?: string;
-  parent_phone?: string;
-  parent_email?: string;
-  class_code?: string;
+import { parseContact, normalized, matchContact } from '@/lib/roster';
+const key = 'contact-sheet';
+async function config() {
+  const row = await prisma.systemSetting.findUnique({ where: { key } });
+  return row
+    ? (JSON.parse(row.value) as { id: string; auto: boolean })
+    : { id: process.env.STUDENT_SHEET_ID || '', auto: process.env.CONTACT_SYNC_ENABLED === '1' };
+}
+export async function GET() {
+  const auth = await requireRole(['admin', 'ta']);
+  if (auth.error) return auth.error;
+  const settings = await config();
+  return NextResponse.json({
+    ...settings,
+    id: auth.user.role === 'admin' ? settings.id : undefined,
+    connected: !!settings.id,
+  });
+}
+function readRows(workbook: XLSX.WorkBook, parents: boolean, remote: boolean) {
+  const name =
+    workbook.SheetNames.find((name) => normalized(name).includes(parents ? 'phuhuynh' : 'hocsinh')) ||
+    (!remote && workbook.SheetNames[0]);
+  if (!name) throw Error('Missing worksheet');
+  return XLSX.utils.sheet_to_json<Record<string, unknown>>(workbook.Sheets[name], { defval: '', raw: false });
 }
 
 function generateTempPassword(): string {
@@ -23,30 +40,64 @@ function csvEscape(val: string): string {
   return `"${safe.replace(/"/g, '""')}"`;
 }
 
+export const maxDuration = 240;
 export async function POST(req: NextRequest) {
-  const auth = await requireRole(['admin']);
+  const auth = await requireRole(['admin', 'ta']);
   if (auth.error) return auth.error;
 
   try {
-    let rows: ImportRow[] = [];
-    const contentType = req.headers.get('content-type') || '';
-
-    if (contentType.includes('multipart/form-data')) {
-      const formData = await req.formData();
-      const file = formData.get('file') as File | null;
-      if (!file) {
-        return NextResponse.json({ error: 'Vui lòng chọn file .csv hoặc .xlsx.' }, { status: 400 });
-      }
-      const buffer = Buffer.from(await file.arrayBuffer());
-      const workbook = XLSX.read(buffer, { type: 'buffer' });
-      const firstSheet = workbook.SheetNames[0];
-      if (!firstSheet) {
-        return NextResponse.json({ error: 'File không có dữ liệu.' }, { status: 400 });
-      }
-      rows = XLSX.utils.sheet_to_json<ImportRow>(workbook.Sheets[firstSheet], { defval: '' });
+    let rows: Record<string, unknown>[] = [];
+    let parents = false,
+      automatic = false,
+      remote = false;
+    if (req.headers.get('content-type')?.includes('multipart/form-data')) {
+      const form = await req.formData(),
+        file = form.get('file');
+      if (!(file instanceof File) || file.size > 4194304)
+        return NextResponse.json({ error: 'Chọn Excel/CSV dưới 4 MB.' }, { status: 400 });
+      parents = form.get('parents') === 'true';
+      rows = readRows(
+        XLSX.read(await file.arrayBuffer(), { type: 'array', codepage: 65001 }),
+        parents,
+        false,
+      );
     } else {
       const body = await req.json();
-      rows = Array.isArray(body?.rows) ? body.rows : [];
+      parents = body.parents === true;
+      if (body.save) {
+        if (auth.user.role !== 'admin')
+          return NextResponse.json({ error: 'Chỉ admin được cấu hình.' }, { status: 403 });
+        const id = String(body.url || '').match(
+          /^https:\/\/docs\.google\.com\/spreadsheets\/d\/([\w-]+)/,
+        )?.[1];
+        if (!id) return NextResponse.json({ error: 'Đường dẫn Google Sheet không hợp lệ.' }, { status: 400 });
+        const value = JSON.stringify({ id, auto: body.auto === true });
+        await prisma.systemSetting.upsert({ where: { key }, create: { key, value }, update: { value } });
+        return NextResponse.json({ ok: true });
+      }
+      if (body.sync) {
+        remote = true;
+        const settings = await config();
+        automatic = body.sync === 'auto';
+        if (automatic) {
+          parents = true;
+          const last = await prisma.systemSetting.findUnique({ where: { key: 'contacts-synced' } });
+          if (!settings.auto || (last && Date.now() - last.updatedAt.getTime() < 3600000))
+            return NextResponse.json({ skipped: true });
+        }
+        if (!settings.id)
+          return NextResponse.json({ error: 'Admin cần liên kết Google Sheets trước.' }, { status: 400 });
+        const res = await fetch(
+          'https://docs.google.com/spreadsheets/d/' + settings.id + '/export?format=xlsx',
+          { cache: 'no-store', signal: AbortSignal.timeout(18000) },
+        );
+        if (!res.ok || res.headers.get('content-type')?.includes('text/html'))
+          return NextResponse.json(
+            { error: 'Máy chủ không đọc được Sheet. Hãy nhập tệp Excel.' },
+            { status: 400 },
+          );
+        rows = readRows(XLSX.read(await res.arrayBuffer(), { type: 'array' }), parents, true);
+      } else rows = Array.isArray(body.rows) ? body.rows : [];
     }
 
     if (!rows.length) {
@@ -63,6 +114,17 @@ export async function POST(req: NextRequest) {
       classCode: string;
     }> = [];
 
+    const people = await prisma.user.findMany({
+      select: {
+        id: true,
+        email: true,
+        role: true,
+        phone: true,
+        parentEmail: true,
+        parentPhone: true,
+        parentName: true,
+      },
+    });
     const classCache = new Map<string, string>();
     const existingClasses = await prisma.class.findMany({ select: { id: true, name: true } });
     for (const c of existingClasses) {
@@ -70,17 +132,38 @@ export async function POST(req: NextRequest) {
     }
 
     for (let i = 0; i < rows.length; i++) {
-      const raw = rows[i];
-      const rowNum = i + 2; // 1-based + header row
-      const fullName = String(raw.full_name || '').trim();
-      const email = String(raw.email || '').trim().toLowerCase();
-      const phone = String(raw.phone || '').trim() || null;
-      const parentPhone = String(raw.parent_phone || '').trim() || null;
-      const parentEmail = String(raw.parent_email || '').trim() || null;
-      const classCode = String(raw.class_code || '').trim();
-
-      if (!email || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {
-        errors.push({ row: rowNum, email, message: 'Email không hợp lệ hoặc bị trống.' });
+      const raw = parseContact(rows[i]);
+      const {
+        full_name: fullName,
+        email,
+        phone,
+        parent_phone: parentPhone,
+        parent_email: parentEmail,
+        parent_name: parentName,
+      } = raw;
+      const classCode = parents || remote ? '' : raw.class_code;
+      const rowNum = i + 2;
+      const fail = (message: string) => errors.push({ row: rowNum, email, message });
+      const valid = (v: string) => /^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(v);
+      if ((email && !valid(email)) || (!parents && !email) || (parentEmail && !valid(parentEmail))) {
+        fail('Kiểm tra email học sinh và phụ huynh.');
+        continue;
+      }
+      const existingUser = matchContact(people, email, phone);
+      if (existingUser === 'conflict') {
+        fail('Email hoặc SĐT trùng nhiều hồ sơ hay mâu thuẫn. Cần kiểm tra thủ công.');
+        continue;
+      }
+      if (parents && !existingUser) {
+        fail('Chưa khớp được email/SĐT học sinh. Nhập học sinh trước.');
+        continue;
+      }
+      if (parents && !parentName && !parentEmail && !parentPhone) {
+        fail('Thiếu thông tin phụ huynh.');
+        continue;
+      }
+      if (!existingUser && !fullName) {
+        fail('Thiếu họ tên học sinh.');
         continue;
       }
 
@@ -98,21 +181,32 @@ export async function POST(req: NextRequest) {
         }
       }
 
-      const existingUser = await prisma.user.findUnique({ where: { email } });
       let userId: string;
-
       if (existingUser) {
-        await prisma.user.update({
-          where: { id: existingUser.id },
-          data: {
-            fullName: existingUser.fullName || fullName || email,
-            phone: existingUser.phone || phone,
-            parentPhone: existingUser.parentPhone || parentPhone,
-            parentEmail: existingUser.parentEmail || parentEmail,
-          },
-        });
         userId = existingUser.id;
-        updated++;
+        const data = {
+          phone: existingUser.phone || phone || null,
+          parentName: existingUser.parentName || parentName || null,
+          parentPhone: existingUser.parentPhone || parentPhone || null,
+          parentEmail: existingUser.parentEmail || parentEmail || null,
+        };
+        if (
+          parents &&
+          ((parentEmail &&
+            existingUser.parentEmail &&
+            existingUser.parentEmail.toLowerCase() !== parentEmail) ||
+            (parentPhone &&
+              existingUser.parentPhone &&
+              parseContact({ phone: existingUser.parentPhone }).phone !== parentPhone))
+        ) {
+          fail('Thông tin PH khác hồ sơ đã có. Đối chiếu trước khi sửa.');
+          continue;
+        }
+        if (Object.entries(data).some(([k, v]) => existingUser[k as keyof typeof existingUser] !== v)) {
+          await prisma.user.update({ where: { id: userId }, data });
+          Object.assign(existingUser, data);
+          updated++;
+        }
       } else {
         if (!fullName) {
           errors.push({ row: rowNum, email, message: 'Thiếu full_name cho tài khoản mới.' });
@@ -126,12 +220,14 @@ export async function POST(req: NextRequest) {
             fullName,
             passwordHash,
             role: 'student',
-            phone,
-            parentPhone,
-            parentEmail,
+            phone: phone || null,
+            parentName: parentName || null,
+            parentPhone: parentPhone || null,
+            parentEmail: parentEmail || null,
           },
         });
         userId = createdUser.id;
+        people.push(createdUser);
         created++;
         credentials.push({ email, fullName, tempPassword, classCode });
       }
@@ -145,6 +241,12 @@ export async function POST(req: NextRequest) {
       }
     }
 
+    if (automatic) {
+      const key = 'contacts-synced',
+        value = JSON.stringify({ updated, errors: errors.length });
+      await prisma.systemSetting.upsert({ where: { key }, update: { value }, create: { key, value } });
+      return NextResponse.json({ updated, errorCount: errors.length });
+    }
     const csvHeader = 'email,full_name,temp_password,class_code';
     const csvRows = credentials.map((c) =>
       [c.email, c.fullName, c.tempPassword, c.classCode].map(csvEscape).join(','),
@@ -163,7 +265,7 @@ export async function POST(req: NextRequest) {
       credentialsCsv,
     });
   } catch (err) {
-    console.error('Import students error:', err);
+    console.error('Import failed', err instanceof Error ? err.name : 'file');
     return NextResponse.json({ error: 'Không thể xử lý file import học viên.' }, { status: 500 });
   }
 }

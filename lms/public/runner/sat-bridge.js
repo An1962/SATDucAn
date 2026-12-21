@@ -27,9 +27,31 @@
     'body.lms-runner #da-hub-from-results { display: none !important; }',
     'body.lms-runner #da-result-review-tools { display: none !important; }',
   ].join('\n');
+  style.textContent +=
+    'body.lms-runner table.da-imported-table{border-collapse:collapse;margin:1rem auto;color:#142e49;background:white;font-variant-numeric:tabular-nums}\nbody.lms-runner .da-imported-table :is(td,th){border:1px solid #71869b;padding:.55rem .85rem;text-align:center;vertical-align:middle}\nbody.lms-runner .da-imported-table th{background:#e4effa;font-weight:700}\nbody.lms-runner .da-imported-table tr:nth-child(even) td{background:#f4f8fc}';
   document.head.appendChild(style);
   document.addEventListener('DOMContentLoaded', function () {
     document.body.classList.add('lms-runner');
+    var report = document.createElement('button');
+    report.textContent = 'Báo lỗi câu';
+    report.style.cssText =
+      'position:fixed;right:12px;bottom:84px;z-index:80;padding:5px 9px;border:1px solid #b0c9dc;background:white;color:#16456c;font-size:13px;border-radius:7px';
+    report.onclick = async function () {
+      var q = questions[currentQIndex];
+      if (!q) return;
+      var description = prompt('Mô tả lỗi câu ' + (currentQIndex + 1));
+      if (!description || !description.trim()) return;
+      try {
+        var r = await fetch('/api/issues', {
+          method: 'POST',
+          body: JSON.stringify({ attemptId: bridgeState.attemptId, questionId: q.id, description }),
+        });
+        alert(r.ok ? 'Đã gửi. Bạn sẽ nhận giải đáp tại trang Bài tập.' : 'Không gửi được báo cáo.');
+      } catch {
+        alert('Vui lòng kiểm tra kết nối.');
+      }
+    };
+    document.body.appendChild(report);
   });
 
   function collectSnapshot() {
@@ -42,28 +64,61 @@
     }
     var marks = [];
     if (typeof markedQuestions !== 'undefined' && markedQuestions) {
-      marks = markedQuestions instanceof Set ? Array.from(markedQuestions) : Array.isArray(markedQuestions) ? markedQuestions : [];
+      marks =
+        markedQuestions instanceof Set
+          ? Array.from(markedQuestions)
+          : Array.isArray(markedQuestions)
+            ? markedQuestions
+            : [];
     }
-    var spent = typeof totalTimeSec === 'number' && typeof timeLeft === 'number'
-      ? Math.max(0, totalTimeSec - timeLeft)
-      : 0;
+    recordTime();
+    var spent =
+      typeof totalTimeSec === 'number' && typeof timeLeft === 'number'
+        ? Math.max(0, totalTimeSec - timeLeft)
+        : 0;
 
     return {
       attemptId: bridgeState.attemptId,
       assignmentId: bridgeState.assignmentId,
       currentQIndex: typeof currentQIndex === 'number' ? currentQIndex : 0,
       timeLeft: typeof timeLeft === 'number' ? timeLeft : 0,
-      elapsedSec: spent,
+      elapsedSec: Math.max(
+        spent,
+        Math.round(
+          Object.values(timeByQuestion).reduce(function (sum, s) {
+            return sum + Number(s);
+          }, 0),
+        ),
+      ),
+      timeByQuestion: Object.assign({}, timeByQuestion),
       tabSwitchCount: bridgeState.tabSwitchCount,
       userAnswers: typeof userAnswers === 'object' && userAnswers ? Object.assign({}, userAnswers) : {},
-      userAnnotations: typeof userAnnotations === 'object' && userAnnotations ? Object.assign({}, userAnnotations) : {},
+      userAnnotations:
+        typeof userAnnotations === 'object' && userAnnotations ? Object.assign({}, userAnnotations) : {},
       eliminatedOptions: elim,
       markedQuestions: marks,
     };
   }
 
+  var timeByQuestion = {},
+    lastTime = 0,
+    lastId = null;
+  function recordTime() {
+    var now = performance.now();
+    if (lastId && bridgeState.initialized && !bridgeState.isReview)
+      timeByQuestion[lastId] = (timeByQuestion[lastId] || 0) + (now - lastTime) / 1000;
+    lastTime = now;
+    lastId =
+      !document.hidden &&
+      typeof questions !== 'undefined' &&
+      typeof currentQIndex !== 'undefined' &&
+      questions[currentQIndex]
+        ? questions[currentQIndex].id
+        : null;
+  }
+  document.addEventListener('visibilitychange', recordTime);
   function scheduleSync() {
-    if (!bridgeState.initialized || bridgeState.isReview) return;
+    if (!bridgeState.initialized || bridgeState.isReview || bridgeState.submitting) return;
     if (bridgeState.syncTimer) clearTimeout(bridgeState.syncTimer);
     bridgeState.syncTimer = setTimeout(function () {
       var snap = collectSnapshot();
@@ -71,7 +126,34 @@
     }, 1200);
   }
 
+  var endsAt = 0;
+  window.satLmsCanEdit = function () {
+    return (
+      bridgeState.initialized &&
+      !bridgeState.submitting &&
+      !bridgeState.isReview &&
+      !isReviewMode &&
+      Date.now() < endsAt
+    );
+  };
+  function runClock() {
+    clearInterval(timerInterval);
+    endsAt = Date.now() + timeLeft * 1000;
+    updateTimerDisplay();
+    timerInterval = setInterval(function () {
+      if (!bridgeState.initialized || bridgeState.submitting || bridgeState.isReview) return;
+      var remaining = Math.max(0, Math.ceil((endsAt - Date.now()) / 1000));
+      if (remaining === timeLeft) return;
+      timeLeft = remaining;
+      updateTimerDisplay();
+      if (timeLeft === 0) {
+        clearInterval(timerInterval);
+        window.submitExam();
+      } else if (timeLeft % 15 === 0) scheduleSync();
+    }, 250);
+  }
   function applyPayload(payload) {
+    clearTimeout(bridgeState.syncTimer);
     bridgeState.submitting = false;
     bridgeState.attemptId = payload.attemptId;
     bridgeState.assignmentId = payload.assignmentId;
@@ -91,6 +173,8 @@
 
     // Restore attempt state
     var saved = payload.savedAttempt || {};
+    timeByQuestion = saved.timeByQuestion || {};
+    lastId = null;
     userAnswers = saved.userAnswers ? Object.assign({}, saved.userAnswers) : {};
     userAnnotations = saved.userAnnotations ? Object.assign({}, saved.userAnnotations) : {};
     eliminatedOptions = {};
@@ -123,20 +207,37 @@
 
       if (typeof applyConfigToUI === 'function') applyConfigToUI();
       if (typeof switchView === 'function') switchView('student-view');
-      if (typeof loadQuestion === 'function') loadQuestion(currentQIndex);
-      if (typeof startTimer === 'function') startTimer();
+      var label = testConfig.section === 'math' ? 'Toán học' : 'Đọc & Viết';
+      document.getElementById('header-section-name').innerText = label;
+      document.getElementById('header-test-title').innerText = testConfig.title;
+      document.getElementById('review-section-label').innerText = label + ' — ' + testConfig.title;
+      document.getElementById('review-header-title').innerText = label + ' • Kiểm tra bài làm';
+      document.getElementById('footer-q-total').innerText = questions.length;
+      document.getElementById('review-mode-banner').classList.add('hidden');
+      updateDirectionsContent();
+      runClock();
+      renderQuestionContent(currentQIndex);
     }
 
     bridgeState.initialized = true;
+    recordTime();
   }
 
   function installHooks() {
     // Wrap interaction functions to sync progress to LMS
-    ['selectOption', 'saveSPR', 'toggleMark', 'toggleEliminate', 'saveCurrentAnnotations', 'loadQuestion'].forEach(function (fnName) {
+    [
+      'selectOption',
+      'saveSPR',
+      'toggleMark',
+      'toggleEliminate',
+      'saveCurrentAnnotations',
+      'loadQuestion',
+    ].forEach(function (fnName) {
       var orig = window[fnName];
       if (typeof orig === 'function') {
         window[fnName] = function () {
           var res = orig.apply(this, arguments);
+          if (fnName === 'loadQuestion') recordTime();
           scheduleSync();
           return res;
         };
@@ -183,7 +284,7 @@
     if (msg.type === 'SAT_LMS_SAVE_FAILED') {
       bridgeState.submitting = false;
       alert('Chưa xác nhận được kết quả. Kiểm tra kết nối và thử nộp lại.');
-      if (timeLeft > 0 && typeof startTimer === 'function') startTimer();
+      if (timeLeft > 0) runClock();
       return;
     }
     if (msg.type === 'SAT_LMS_INIT' && msg.payload) {
@@ -205,9 +306,15 @@
           var el = document.getElementById(id);
           if (el) el.innerText = String(val);
         };
-        setTxt('res-test-info', (testConfig.section === 'math' ? 'Toán học' : 'Đọc & Viết') + ' — ' + testConfig.title);
-        setTxt('score-display', s.scaledScore != null ? s.scaledScore + '/800' : s.percent != null ? s.percent + '%' : 'Đã nộp');
-        setTxt('score-raw-display', s.rawText || (s.correct + ' / ' + s.total + ' câu đúng'));
+        setTxt(
+          'res-test-info',
+          (testConfig.section === 'math' ? 'Toán học' : 'Đọc & Viết') + ' — ' + testConfig.title,
+        );
+        setTxt(
+          'score-display',
+          s.scaledScore != null ? s.scaledScore + '/800' : s.percent != null ? s.percent + '%' : 'Đã nộp',
+        );
+        setTxt('score-raw-display', s.rawText || s.correct + ' / ' + s.total + ' câu đúng');
         setTxt('res-correct-num', s.correct ?? 0);
         setTxt('res-wrong-num', s.wrong ?? 0);
         setTxt('res-skip-num', s.skipped ?? 0);
@@ -220,12 +327,14 @@
           s.statuses.forEach(function (st, idx) {
             var btn = document.createElement('button');
             btn.type = 'button';
-            var cls = st === 'correct'
-              ? 'bg-emerald-100 text-emerald-700 border-emerald-300'
-              : st === 'incorrect'
-              ? 'bg-red-100 text-red-700 border-red-300'
-              : 'bg-slate-100 text-slate-500 border-slate-300';
-            btn.className = 'h-10 rounded-lg border font-bold text-xs flex items-center justify-center ' + cls;
+            var cls =
+              st === 'correct'
+                ? 'bg-emerald-100 text-emerald-700 border-emerald-300'
+                : st === 'incorrect'
+                  ? 'bg-red-100 text-red-700 border-red-300'
+                  : 'bg-slate-100 text-slate-500 border-slate-300';
+            btn.className =
+              'h-10 rounded-lg border font-bold text-xs flex items-center justify-center ' + cls;
             btn.innerText = String(idx + 1);
             if (msg.payload.allowReview) {
               btn.onclick = function () {

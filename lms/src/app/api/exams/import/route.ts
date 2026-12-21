@@ -33,7 +33,7 @@ export async function POST(req: NextRequest) {
         return NextResponse.json({ error: 'Vui lòng chọn file .docx.' }, { status: 400 });
       }
       const buffer = Buffer.from(await file.arrayBuffer());
-      const parsed = await parseDocxBuffer(buffer);
+      const parsed = await parseDocxBuffer(buffer, previewOnly);
       if (previewOnly) {
         return NextResponse.json(parsed);
       }

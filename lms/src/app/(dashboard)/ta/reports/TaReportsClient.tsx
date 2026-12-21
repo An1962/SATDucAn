@@ -9,7 +9,13 @@ interface ClassItem {
   name: string;
   members: Array<{
     memberRole: string;
-    user: { id: string; fullName: string; email: string; parentEmail: string | null; parentPhone: string | null };
+    user: {
+      id: string;
+      fullName: string;
+      email: string;
+      parentEmail: string | null;
+      parentPhone: string | null;
+    };
   }>;
 }
 
@@ -33,10 +39,7 @@ export function TaReportsClient() {
   const [statusMsg, setStatusMsg] = useState('');
 
   async function loadAll() {
-    const [cRes, rRes] = await Promise.all([
-      fetch('/api/classes'),
-      fetch('/api/reports/generate'),
-    ]);
+    const [cRes, rRes] = await Promise.all([fetch('/api/classes'), fetch('/api/reports/generate')]);
     if (cRes.ok) {
       const cData = await cRes.json();
       const list: ClassItem[] = cData.classes || [];
@@ -84,7 +87,8 @@ export function TaReportsClient() {
         <div>
           <h1 className="text-2xl font-black text-slate-900">Báo cáo Phụ huynh</h1>
           <p className="text-sm text-slate-500">
-            Tổng hợp tự động chuyên cần, BTVN, điểm thi SAT & kỹ năng yếu kèm link gửi phụ huynh qua Zalo/Email.
+            Tổng hợp tự động chuyên cần, BTVN, điểm thi SAT & kỹ năng yếu kèm link gửi phụ huynh qua
+            Zalo/Email.
           </p>
         </div>
         {statusMsg && (
@@ -94,7 +98,10 @@ export function TaReportsClient() {
         )}
       </div>
 
-      <form onSubmit={handleGenerate} className="bg-white p-5 rounded-xl border border-slate-200 shadow-sm space-y-4">
+      <form
+        onSubmit={handleGenerate}
+        className="bg-white p-5 rounded-xl border border-slate-200 shadow-sm space-y-4"
+      >
         <h2 className="font-bold text-slate-800">Tạo báo cáo mới</h2>
         <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
           <select
@@ -163,14 +170,33 @@ export function TaReportsClient() {
       <div className="bg-white p-5 rounded-xl border border-slate-200 shadow-sm space-y-3">
         <h2 className="font-bold text-slate-800">Danh sách báo cáo đã tạo ({reports.length})</h2>
         {reports.map((r) => (
-          <div key={r.id} className="p-4 rounded-lg border border-slate-200 bg-slate-50 flex flex-wrap items-center justify-between gap-3">
+          <div
+            key={r.id}
+            className="p-4 rounded-lg border border-slate-200 bg-slate-50 flex flex-wrap items-center justify-between gap-3"
+          >
             <div>
               <div className="font-bold text-slate-900">
                 {r.student.fullName} — <span className="text-[#003366]">{r.periodLabel}</span>
               </div>
               <div className="text-xs text-slate-500 mt-0.5">
-                Lớp: {r.class.name} · PH Email: {r.student.parentEmail || '—'} · SĐT: {r.student.parentPhone || '—'}
+                Lớp: {r.class.name} · PH Email: {r.student.parentEmail || '—'} · SĐT:{' '}
+                {r.student.parentPhone || '—'}
               </div>
+              <button
+                className="quiet"
+                onClick={async () => {
+                  const taComment = prompt('Sửa nhận xét trên báo cáo đã lưu', r.taComment);
+                  if (taComment === null) return;
+                  const res = await fetch('/api/reports/generate', {
+                    method: 'PATCH',
+                    body: JSON.stringify({ id: r.id, taComment }),
+                  });
+                  if (res.ok) loadAll();
+                  else alert('Chưa lưu được nhận xét.');
+                }}
+              >
+                Sửa nhận xét
+              </button>
               {r.taComment && <p className="text-xs text-slate-600 mt-1 italic">“{r.taComment}”</p>}
             </div>
 

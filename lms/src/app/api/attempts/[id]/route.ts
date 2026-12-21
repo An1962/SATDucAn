@@ -1,3 +1,5 @@
+import { effectiveDeadline } from '@/lib/access';
+import { checkTask } from '@/lib/access';
 import { NextRequest, NextResponse } from 'next/server';
 import { prisma } from '@/lib/db';
 import { requireAuth } from '@/lib/auth';
@@ -25,10 +27,7 @@ function canRevealAnswers(
   return false;
 }
 
-export async function GET(
-  _req: NextRequest,
-  context: { params: Promise<{ id: string }> },
-) {
+export async function GET(_req: NextRequest, context: { params: Promise<{ id: string }> }) {
   const auth = await requireAuth();
   if (auth.error) return auth.error;
 
@@ -61,7 +60,7 @@ export async function GET(
   const reveal = canRevealAnswers(
     auth.user.role,
     attempt.assignment.answerPolicy,
-    attempt.assignment.dueAt,
+    await effectiveDeadline(attempt.studentId, attempt.assignmentId, attempt.assignment.dueAt),
     attempt.status,
   );
 
@@ -80,7 +79,7 @@ export async function GET(
   }));
 
   return NextResponse.json({
-    attempt,
+    attempt: auth.user.role === 'student' ? { ...attempt, assignment: undefined } : attempt,
     allowReview: reveal,
     runnerPayload: {
       attemptId: attempt.id,
@@ -99,15 +98,15 @@ export async function GET(
   });
 }
 
-export async function PATCH(
-  req: NextRequest,
-  context: { params: Promise<{ id: string }> },
-) {
+export async function PATCH(req: NextRequest, context: { params: Promise<{ id: string }> }) {
   const auth = await requireAuth();
   if (auth.error) return auth.error;
 
   const { id } = await context.params;
-  const attempt = await prisma.attempt.findUnique({ where: { id } });
+  const attempt = await prisma.attempt.findUnique({
+    where: { id },
+    include: { assignment: { select: { trackTabSwitch: true, exam: { select: { trackTabSwitch: true } } } } },
+  });
   if (!attempt) {
     return NextResponse.json({ error: 'Không tìm thấy bài làm.' }, { status: 404 });
   }
@@ -115,10 +114,20 @@ export async function PATCH(
     return NextResponse.json({ error: 'Không có quyền cập nhật bài làm.' }, { status: 403 });
   }
 
+  if (auth.user.role === 'student') {
+    const denied = await checkTask(auth.user.id, attempt.assignmentId);
+    if (denied) return denied;
+  }
   const body = await req.json();
 
   // TA/Admin grading manual_task
   if ((auth.user.role === 'admin' || auth.user.role === 'ta') && body?.action === 'grade_manual') {
+    if (
+      attempt.taskType !== 'manual_task' ||
+      (body.manualScore != null &&
+        (!Number.isFinite(body.manualScore) || body.manualScore < 0 || body.manualScore > 10))
+    )
+      return NextResponse.json({ error: 'Chỉ chấm bài thủ công theo thang 10.' }, { status: 400 });
     const updated = await prisma.attempt.update({
       where: { id },
       data: {
@@ -137,15 +146,20 @@ export async function PATCH(
   const updated = await prisma.attempt.update({
     where: { id, status: 'in_progress', currentModuleIndex: attempt.currentModuleIndex },
     data: {
-      elapsedSec: attempt.currentModuleIndex === 1 && typeof body?.elapsedSec === 'number' ? Math.max(0, Math.floor(body.elapsedSec)) : attempt.elapsedSec,
+      elapsedSec:
+        attempt.currentModuleIndex === 1 && typeof body?.elapsedSec === 'number'
+          ? Math.max(0, Math.floor(body.elapsedSec))
+          : attempt.elapsedSec,
       tabSwitchCount:
-        typeof body?.tabSwitchCount === 'number'
+        (attempt.assignment.trackTabSwitch || attempt.assignment.exam?.trackTabSwitch) &&
+        Number.isSafeInteger(body?.tabSwitchCount)
           ? Math.max(attempt.tabSwitchCount, Math.floor(body.tabSwitchCount))
           : attempt.tabSwitchCount,
       stateJson: JSON.stringify({
         currentQIndex: body?.currentQIndex ?? 0,
         timeLeft: body?.timeLeft ?? 0,
         userAnswers: body?.userAnswers ?? {},
+        timeByQuestion: body?.timeByQuestion || {},
         userAnnotations: body?.userAnnotations ?? {},
         eliminatedOptions: body?.eliminatedOptions ?? {},
         markedQuestions: body?.markedQuestions ?? [],
@@ -156,10 +170,7 @@ export async function PATCH(
   return NextResponse.json({ ok: true, attemptId: updated.id });
 }
 
-export async function POST(
-  req: NextRequest,
-  context: { params: Promise<{ id: string }> },
-) {
+export async function POST(req: NextRequest, context: { params: Promise<{ id: string }> }) {
   const auth = await requireAuth();
   if (auth.error) return auth.error;
 
@@ -189,13 +200,18 @@ export async function POST(
     return NextResponse.json({ error: 'Không có quyền nộp bài.' }, { status: 403 });
   }
 
+  if (auth.user.role === 'student') {
+    const denied = await checkTask(auth.user.id, attempt.assignmentId);
+    if (denied) return denied;
+  }
   const body = await req.json();
   if (attempt.status !== 'in_progress' || attempt.taskType !== 'webtest') {
     return NextResponse.json({ error: 'Bài làm đã kết thúc hoặc không phải webtest.' }, { status: 409 });
   }
   const userAnswers = (body?.userAnswers || {}) as Record<string, string>;
   const markedSet = new Set<string>(Array.isArray(body?.markedQuestions) ? body.markedQuestions : []);
-  const elapsedSec = typeof body?.elapsedSec === 'number' ? Math.max(0, Math.floor(body.elapsedSec)) : attempt.elapsedSec;
+  const elapsedSec =
+    typeof body?.elapsedSec === 'number' ? Math.max(0, Math.floor(body.elapsedSec)) : attempt.elapsedSec;
 
   const modules = attempt.assignment.exam?.modules || [];
   const activeModule =
@@ -227,7 +243,7 @@ export async function POST(
       userAnswer: ans,
       isCorrect: status === 'correct',
       isMarked: markedSet.has(q.id),
-      timeSpentSec: 0,
+      timeSpentSec: Math.max(0, Math.min(86400, Math.round(Number(body?.timeByQuestion?.[q.id]) || 0))),
       status,
     };
   });
@@ -235,7 +251,8 @@ export async function POST(
   // Combine with Module 1 if this is Module 2 of an Adaptive exam
   let totalRawCorrect = correct;
   let totalRawGradable = gradable;
-  const incorrectRows = answerRows.filter((row) => row.status === 'incorrect')
+  const incorrectRows = answerRows
+    .filter((row) => row.status === 'incorrect')
     .map(({ questionId, userAnswer }) => ({ questionId, userAnswer }));
   if (attempt.currentModuleIndex === 2) {
     const m1Answers = await prisma.attemptAnswer.findMany({
@@ -278,89 +295,93 @@ export async function POST(
     totalScore = scaled;
   }
 
-  const totalElapsed = attempt.currentModuleIndex === 2
-    ? attempt.elapsedSec + elapsedSec
-    : Math.max(attempt.elapsedSec, elapsedSec);
+  const totalElapsed =
+    attempt.currentModuleIndex === 2
+      ? attempt.elapsedSec + elapsedSec
+      : Math.max(attempt.elapsedSec, elapsedSec);
   const percent = totalRawGradable > 0 ? Math.round((totalRawCorrect / totalRawGradable) * 100) : null;
 
-  await prisma.$transaction(async (tx) => {
-    if (answerRows.length > 0) {
-      await tx.attemptAnswer.deleteMany({
-        where: {
-          attemptId: attempt.id,
-          questionId: { in: answerRows.map((r) => r.questionId) },
+  await prisma.$transaction(
+    async (tx) => {
+      if (answerRows.length > 0) {
+        await tx.attemptAnswer.deleteMany({
+          where: {
+            attemptId: attempt.id,
+            questionId: { in: answerRows.map((r) => r.questionId) },
+          },
+        });
+        await tx.attemptAnswer.createMany({
+          data: answerRows.map((row) => ({
+            attemptId: row.attemptId,
+            questionId: row.questionId,
+            userAnswer: row.userAnswer,
+            isCorrect: row.isCorrect,
+            isMarked: row.isMarked,
+            timeSpentSec: row.timeSpentSec,
+          })),
+        });
+
+        if (incorrectRows.length > 0) {
+          await Promise.all(
+            incorrectRows.map((row) =>
+              tx.errorLog.upsert({
+                where: {
+                  studentId_questionId: { studentId: attempt.studentId, questionId: row.questionId },
+                },
+                update: {
+                  lastAttemptId: attempt.id,
+                  userAnswer: row.userAnswer,
+                  dueAt: new Date(),
+                  resolved: false,
+                },
+                create: {
+                  studentId: attempt.studentId,
+                  questionId: row.questionId,
+                  lastAttemptId: attempt.id,
+                  userAnswer: row.userAnswer,
+                  dueAt: new Date(),
+                  resolved: false,
+                },
+              }),
+            ),
+          );
+        }
+      }
+
+      await tx.attempt.update({
+        where: { id: attempt.id, status: 'in_progress', currentModuleIndex: attempt.currentModuleIndex },
+        data: {
+          status: 'submitted',
+          submittedAt: new Date(),
+          elapsedSec: totalElapsed,
+          tabSwitchCount:
+            (attempt.assignment.trackTabSwitch || attempt.assignment.exam?.trackTabSwitch) &&
+            Number.isSafeInteger(body?.tabSwitchCount)
+              ? Math.max(attempt.tabSwitchCount, Math.floor(body.tabSwitchCount))
+              : attempt.tabSwitchCount,
+          rawCorrect: totalRawCorrect,
+          rawTotal: totalRawGradable,
+          scaledRw,
+          scaledMath,
+          totalScore,
+          stateJson: JSON.stringify({
+            currentQIndex: body?.currentQIndex ?? 0,
+            timeLeft: body?.timeLeft ?? 0,
+            userAnswers,
+            userAnnotations: body?.userAnnotations ?? {},
+            eliminatedOptions: body?.eliminatedOptions ?? {},
+            markedQuestions: Array.from(markedSet),
+          }),
         },
       });
-      await tx.attemptAnswer.createMany({
-        data: answerRows.map((row) => ({
-          attemptId: row.attemptId,
-          questionId: row.questionId,
-          userAnswer: row.userAnswer,
-          isCorrect: row.isCorrect,
-          isMarked: row.isMarked,
-          timeSpentSec: 0,
-        })),
-      });
-
-
-      if (incorrectRows.length > 0) {
-        await Promise.all(
-          incorrectRows.map((row) =>
-            tx.errorLog.upsert({
-              where: {
-                studentId_questionId: { studentId: attempt.studentId, questionId: row.questionId },
-              },
-              update: {
-                lastAttemptId: attempt.id,
-                userAnswer: row.userAnswer,
-                dueAt: new Date(),
-                resolved: false,
-              },
-              create: {
-                studentId: attempt.studentId,
-                questionId: row.questionId,
-                lastAttemptId: attempt.id,
-                userAnswer: row.userAnswer,
-                dueAt: new Date(),
-                resolved: false,
-              },
-            }),
-          ),
-        );
-      }
-    }
-
-    await tx.attempt.update({
-      where: { id: attempt.id, status: 'in_progress', currentModuleIndex: attempt.currentModuleIndex },
-      data: {
-        status: 'submitted',
-        submittedAt: new Date(),
-        elapsedSec: totalElapsed,
-        tabSwitchCount:
-          typeof body?.tabSwitchCount === 'number'
-            ? Math.max(attempt.tabSwitchCount, Math.floor(body.tabSwitchCount))
-            : attempt.tabSwitchCount,
-        rawCorrect: totalRawCorrect,
-        rawTotal: totalRawGradable,
-        scaledRw,
-        scaledMath,
-        totalScore,
-        stateJson: JSON.stringify({
-          currentQIndex: body?.currentQIndex ?? 0,
-          timeLeft: body?.timeLeft ?? 0,
-          userAnswers,
-          userAnnotations: body?.userAnnotations ?? {},
-          eliminatedOptions: body?.eliminatedOptions ?? {},
-          markedQuestions: Array.from(markedSet),
-        }),
-      },
-    });
-  });
+    },
+    { timeout: 30000 },
+  );
 
   const reveal = canRevealAnswers(
     auth.user.role,
     attempt.assignment.answerPolicy,
-    attempt.assignment.dueAt,
+    await effectiveDeadline(attempt.studentId, attempt.assignmentId, attempt.assignment.dueAt),
     'submitted',
   );
 

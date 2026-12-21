@@ -1,8 +1,184 @@
-@import "tailwindcss";
-@import "katex/dist/katex.min.css";
+@import 'tailwindcss';
+@import 'katex/dist/katex.min.css';
 
 body {
-  font-family: system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+  font-family:
+    system-ui,
+    -apple-system,
+    BlinkMacSystemFont,
+    'Segoe UI',
+    Roboto,
+    sans-serif;
   background-color: #f8fafc;
   color: #0f172a;
+}
+
+.math-content table {
+  border-collapse: collapse;
+  margin: 1rem auto;
+  color: #142e49;
+  background: white;
+  font-variant-numeric: tabular-nums;
+}
+.math-content :is(td, th) {
+  border: 1px solid #71869b;
+  padding: 0.55rem 0.85rem;
+  text-align: center;
+  vertical-align: middle;
+}
+.math-content th {
+  background: #e4effa;
+  font-weight: 700;
+}
+.math-content tr:nth-child(even) td {
+  background: #f4f8fc;
+}
+.math-content {
+  line-height: 1.72;
+  overflow-wrap: anywhere;
+  overflow-x: auto;
+  max-width: 100%;
+  font-size: 1rem;
+}
+.math-content p + p {
+  margin-top: 0.55rem;
+}
+.math-content .katex {
+  font-size: 1.13em;
+}
+.math-content :is(svg, img) {
+  max-width: 100%;
+  height: auto;
+}
+.math-content img {
+  display: block;
+  margin: 1rem auto;
+}
+main .text-xs,
+aside .text-xs {
+  font-size: 0.865rem;
+  line-height: 1.48;
+}
+main :is(.text-\[10px\], .text-\[11px\]),
+aside .text-\[10px\] {
+  font-size: 0.78rem;
+  line-height: 1.4;
+}
+main h1 {
+  letter-spacing: -0.025em;
+}
+main :is(input, select, textarea):focus-visible,
+button:focus-visible {
+  outline: 3px solid #60a5fa;
+  outline-offset: 2px;
+}
+button:enabled,
+summary {
+  cursor: pointer;
+}
+button:disabled {
+  opacity: 0.55;
+  cursor: default;
+}
+.panel {
+  background: white;
+  border: 1px solid #d7e2ee;
+  border-radius: 16px;
+  padding: clamp(14px, 2vw, 24px);
+  min-width: 0;
+  color: #172d47;
+  box-shadow: 0 2px 5px #14365e06;
+  font-size: 0.94rem;
+  line-height: 1.55;
+}
+.panel h2,
+.panel h3 {
+  font-weight: 750;
+  color: #103965;
+  line-height: 1.4;
+}
+.panel h2 {
+  font-size: 1.18rem;
+}
+.bar {
+  display: flex;
+  align-items: center;
+  gap: 0.65rem;
+  flex-wrap: wrap;
+}
+.panel :is(input:not([type='checkbox'], [type='radio']), select, textarea),
+.control {
+  border: 1px solid #bccedf;
+  border-radius: 8px;
+  padding: 8px 10px;
+  background: white;
+  max-width: 100%;
+  min-width: 0;
+}
+.panel input[type='checkbox'] {
+  width: 16px;
+  height: 16px;
+  accent-color: #075595;
+  vertical-align: middle;
+}
+.action,
+.quiet {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  padding: 0.55rem 0.9rem;
+  border-radius: 9px;
+  font-size: 0.89rem;
+  font-weight: 700;
+  line-height: 1.4;
+}
+.action {
+  background: #064778;
+  color: white;
+}
+.action:hover {
+  background: #036096;
+}
+.quiet {
+  background: #edf5fc;
+  color: #124d7e;
+  border: 1px solid #ccdfef;
+}
+.quiet:hover {
+  background: #d9ebfb;
+}
+.data {
+  width: 100%;
+  font-size: 0.9rem;
+  text-align: left;
+}
+.data :is(th, td) {
+  padding: 10px;
+  border-bottom: 1px solid #dde7f1;
+}
+.data th {
+  background: #eff5fa;
+  color: #38516a;
+  font-weight: 650;
+}
+.data tr:hover td {
+  background: #f6faff;
+}
+@media (max-width: 900px) {
+  header:has(nav) > div {
+    height: auto !important;
+    flex-wrap: wrap;
+    padding-block: 8px;
+  }
+  header nav {
+    flex-wrap: wrap;
+    margin: 0 !important;
+  }
+  header:has(nav) > div > div:first-child {
+    flex-wrap: wrap;
+  }
+  main {
+    min-width: 0;
+  }
 }

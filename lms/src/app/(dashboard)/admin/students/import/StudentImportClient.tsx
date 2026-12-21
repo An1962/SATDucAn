@@ -1,6 +1,6 @@
 'use client';
 
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 
 interface ImportResult {
   summary: {
@@ -19,7 +19,40 @@ Nguyễn Hoàng Nam,nam.nguyen@student.vn,0902000111,0912000111,phuhuynh.nam@gma
 Lê Thảo Vy,vy.le@student.vn,0902000222,0912000222,phuhuynh.vy@gmail.com,SAT Target 1500+ (K27-A1)
 `;
 
-export function StudentImportClient() {
+export function StudentImportClient({ admin }: { admin: boolean }) {
+  const [parents, mode] = useState(false),
+    [url, link] = useState(''),
+    [auto, toggle] = useState(false),
+    [connected, connect] = useState(false);
+  const path = '/api/admin/students/import';
+  useEffect(() => {
+    fetch(path)
+      .then((r) => r.json())
+      .then((d) => {
+        if (d.id) link('https://docs.google.com/spreadsheets/d/' + d.id + '/edit');
+        toggle(!!d.auto);
+        connect(d.connected);
+      });
+  }, []);
+  async function sync(save: boolean) {
+    setUploading(true);
+    try {
+      const res = await fetch(path, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ save, url, auto, sync: 'manual', parents }),
+      });
+      const data = await res.json();
+      if (!res.ok) return setStatusMsg(data.error);
+      if (save) connect(true);
+      else setResult(data);
+      setStatusMsg(save ? 'Đã lưu cấu hình.' : 'Đã xử lý. Kiểm tra các dòng cần đối chiếu.');
+    } catch {
+      setStatusMsg('Không đọc được dữ liệu. Hãy kiểm tra nguồn hoặc nhập Excel.');
+    } finally {
+      setUploading(false);
+    }
+  }
   const [result, setResult] = useState<ImportResult | null>(null);
   const [statusMsg, setStatusMsg] = useState('');
   const [uploading, setUploading] = useState(false);
@@ -42,6 +75,7 @@ export function StudentImportClient() {
     try {
       const formData = new FormData();
       formData.append('file', file);
+      formData.append('parents', String(parents));
       const res = await fetch('/api/admin/students/import', {
         method: 'POST',
         body: formData,
@@ -77,6 +111,66 @@ export function StudentImportClient() {
         </button>
       </div>
 
+      <section className="panel space-y-3">
+        <div className="bar">
+          <select value={String(parents)} onChange={(e) => mode(e.target.value === 'true')}>
+            <option value="false">Học sinh · tạo tài khoản</option>
+            <option value="true">Phụ huynh · ghép vào học sinh</option>
+          </select>
+          <button
+            className="quiet"
+            onClick={async () => {
+              const x = await import('xlsx'),
+                book = x.utils.book_new();
+              for (const title of ['Học sinh điền', 'Phụ huynh điền'])
+                x.utils.book_append_sheet(
+                  book,
+                  x.utils.aoa_to_sheet([
+                    [
+                      'full_name',
+                      'email',
+                      'phone',
+                      'parent_name',
+                      'parent_phone',
+                      'parent_email',
+                      'class_code',
+                    ],
+                  ]),
+                  title,
+                );
+              x.writeFile(book, 'Mau-lop-SAT.xlsx');
+            }}
+          >
+            Mẫu Excel 2 tab
+          </button>
+        </div>
+        <p>
+          Nhập học sinh trước. Tab phụ huynh cần email hoặc SĐT của học sinh. Các trường mâu thuẫn được giữ
+          lại để đối chiếu. Không ghép theo tên.
+        </p>
+        {admin && (
+          <div className="bar">
+            <input
+              className="flex-1 border rounded-lg p-2"
+              placeholder="Đường dẫn Google Sheet dùng chung 2 tab"
+              value={url}
+              onChange={(e) => link(e.target.value)}
+            />
+            <label>
+              <input type="checkbox" checked={auto} onChange={(e) => toggle(e.target.checked)} /> Tự bổ sung
+              PH mỗi giờ khi nhân viên mở LMS
+            </label>
+            <button className="quiet" disabled={uploading} onClick={() => sync(true)}>
+              Lưu kết nối
+            </button>
+          </div>
+        )}
+        {connected && (
+          <button disabled={uploading} className="action" onClick={() => sync(false)}>
+            Nhập từ tab {parents ? 'Phụ huynh' : 'Học sinh'} điền
+          </button>
+        )}
+      </section>
       {statusMsg && (
         <div className="px-4 py-2 rounded-lg bg-blue-50 border border-blue-200 text-blue-800 text-sm font-semibold">
           {statusMsg}
@@ -85,8 +179,8 @@ export function StudentImportClient() {
 
       <div className="bg-white p-6 rounded-xl border border-slate-200 shadow-sm space-y-4">
         <div className="text-sm text-slate-700">
-          Cột hỗ trợ: <code>full_name</code>, <code>email</code>, <code>phone</code>,{' '}
-          <code>parent_phone</code>, <code>parent_email</code>, <code>class_code</code>.
+          Cột hỗ trợ: <code>full_name</code>, <code>email</code>, <code>phone</code>, <code>parent_name</code>
+          , <code>parent_phone</code>, <code>parent_email</code>, <code>class_code</code>.
         </div>
         <input
           type="file"

@@ -49,7 +49,9 @@ export function sanitizeQuestionFields(payload: QuestionInputPayload) {
       : '';
   return {
     type,
-    skill: String(payload.skill || '').trim().slice(0, 120),
+    skill: String(payload.skill || '')
+      .trim()
+      .slice(0, 120),
     difficulty,
     stimulusHtml: sanitizeHTML(payload.stimulusHtml || ''),
     stemHtml: sanitizeHTML(payload.stemHtml || ''),
@@ -84,6 +86,7 @@ export async function normalizeModuleOrder(db: DbClient, moduleId: string) {
 export async function safeRemoveQuestion(
   db: DbClient,
   questionId: string,
+  normalize = true,
 ): Promise<{ action: 'deleted' | 'archived'; moduleId: string }> {
   const q = await db.question.findUnique({
     where: { id: questionId },
@@ -98,7 +101,11 @@ export async function safeRemoveQuestion(
   }
 
   let action: 'deleted' | 'archived';
-  if (q._count.attemptAnswers > 0 || q._count.errorLogs > 0) {
+  if (
+    q._count.attemptAnswers > 0 ||
+    q._count.errorLogs > 0 ||
+    (await db.questionIssue.findFirst({ where: { questionId } }))
+  ) {
     await db.question.update({
       where: { id: questionId },
       data: { isArchived: true, orderIndex: -1 },
@@ -109,7 +116,7 @@ export async function safeRemoveQuestion(
     action = 'deleted';
   }
 
-  await normalizeModuleOrder(db, q.moduleId);
+  if (normalize) await normalizeModuleOrder(db, q.moduleId);
   return { action, moduleId: q.moduleId };
 }
 

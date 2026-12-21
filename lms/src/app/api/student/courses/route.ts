@@ -1,3 +1,4 @@
+import { courseAccess } from '@/lib/access';
 import { NextResponse } from 'next/server';
 import { prisma } from '@/lib/db';
 import { requireAuth } from '@/lib/auth';
@@ -8,13 +9,7 @@ export async function GET() {
 
   const [courses, attempts] = await Promise.all([
     prisma.course.findMany({
-      where: {
-        status: 'published',
-        OR: [
-          { isFree: true },
-          { enrollments: { some: { userId: auth.user.id } } },
-        ],
-      },
+      where: await courseAccess(auth.user.id),
       include: {
         sections: {
           where: { status: 'active' },
@@ -39,7 +34,6 @@ export async function GET() {
         assignment: { select: { id: true, title: true, taskType: true } },
       },
       orderBy: { startedAt: 'desc' },
-      take: 50,
     }),
   ]);
 

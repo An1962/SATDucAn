@@ -1,14 +1,12 @@
 'use client';
-
+import { BulkEditor } from '@/components/admin/BulkEditor';
+import { ExamImport } from '@/components/admin/ExamImport';
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import Link from 'next/link';
 import { escapeHTML } from '@/lib/sat/sanitizer';
 import { MathContent } from '@/components/MathContent';
 import { QuestionBankModal } from '@/components/admin/QuestionBankModal';
-import {
-  EditableQuestionData,
-  QuestionFormModal,
-} from '@/components/admin/QuestionFormModal';
+import { EditableQuestionData, QuestionFormModal } from '@/components/admin/QuestionFormModal';
 
 interface QuestionRow {
   id: string;
@@ -60,13 +58,7 @@ function parseOptions(json: string): { A: string; B: string; C: string; D: strin
   }
 }
 
-export function ExamEditorClient({
-  examId,
-  returnTo,
-}: {
-  examId: string;
-  returnTo?: string;
-}) {
+export function ExamEditorClient({ examId, returnTo }: { examId: string; returnTo?: string }) {
   const [exam, setExam] = useState<ExamDetail | null>(null);
   const [linkedCourses, setLinkedCourses] = useState<LinkedCourse[]>([]);
   const [activeModuleId, setActiveModuleId] = useState<string>('');
@@ -88,8 +80,8 @@ export function ExamEditorClient({
   const [swapTargetId, setSwapTargetId] = useState<string | null>(null);
 
   // Append JSON/Text panel
+  const [published, setPublished] = useState(true);
   const [showAppend, setShowAppend] = useState(false);
-  const [appendText, setAppendText] = useState('');
 
   const loadExam = useCallback(async () => {
     setLoading(true);
@@ -98,6 +90,7 @@ export function ExamEditorClient({
       const data = await res.json();
       if (res.ok && data.exam) {
         setExam(data.exam);
+        setPublished(data.exam.isPublished);
         setLinkedCourses(data.linkedCourses || []);
         setTitle(data.exam.title);
         setExamType(data.exam.examType);
@@ -132,6 +125,7 @@ export function ExamEditorClient({
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({
         title,
+        isPublished: published,
         examType,
         section,
         enableDesmos,
@@ -257,7 +251,11 @@ export function ExamEditorClient({
   }
 
   async function handleDeleteQuestion(questionId: string) {
-    if (!confirm('Xóa câu hỏi này khỏi đề? (Nếu học sinh đã làm câu này, hệ thống sẽ tự ẩn an toàn để bảo toàn điểm cũ.)')) {
+    if (
+      !confirm(
+        'Xóa câu hỏi này khỏi đề? (Nếu học sinh đã làm câu này, hệ thống sẽ tự ẩn an toàn để bảo toàn điểm cũ.)',
+      )
+    ) {
       return;
     }
     const res = await fetch(`/api/admin/questions/${questionId}`, { method: 'DELETE' });
@@ -269,36 +267,6 @@ export function ExamEditorClient({
           : 'Đã xóa câu hỏi khỏi đề.',
       );
       loadExam();
-    }
-  }
-
-  async function handleAppendImport() {
-    if (!activeModule || !appendText.trim()) return;
-    let payload: Record<string, unknown> = {
-      mode: 'import_append',
-      moduleId: activeModule.id,
-    };
-    try {
-      const parsed = JSON.parse(appendText);
-      if (Array.isArray(parsed)) payload.questions = parsed;
-      else if (parsed && Array.isArray(parsed.questions)) payload.bank = parsed;
-      else payload.text = appendText;
-    } catch {
-      payload.text = appendText;
-    }
-    const res = await fetch(`/api/admin/exams/${examId}/questions`, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify(payload),
-    });
-    const d = await res.json();
-    if (res.ok) {
-      setStatus(`Đã nối thêm ${d.count} câu hỏi vào module.`);
-      setAppendText('');
-      setShowAppend(false);
-      loadExam();
-    } else {
-      setStatus(d.error || 'Lỗi import câu hỏi bổ sung.');
     }
   }
 
@@ -334,8 +302,7 @@ export function ExamEditorClient({
               <span>Mã: {exam.id}</span>
               {linkedCourses.length > 0 && (
                 <span>
-                  · Đang gắn ở:{' '}
-                  {linkedCourses.map((c) => `${c.courseTitle} (${c.lessonTitle})`).join(', ')}
+                  · Đang gắn ở: {linkedCourses.map((c) => `${c.courseTitle} (${c.lessonTitle})`).join(', ')}
                 </span>
               )}
             </div>
@@ -348,7 +315,10 @@ export function ExamEditorClient({
         )}
       </div>
 
-      {/* Metadata & Module Settings */}
+      <label className="bar font-semibold">
+        <input type="checkbox" checked={published} onChange={(e) => setPublished(e.target.checked)} /> Cho
+        phép học sinh luyện đề này sau khi lưu cấu hình
+      </label>
       <div className="bg-white p-5 rounded-xl border border-slate-200 space-y-4">
         <div className="grid grid-cols-1 md:grid-cols-4 gap-3 text-xs">
           <div className="md:col-span-2">
@@ -427,8 +397,8 @@ export function ExamEditorClient({
                     : 'bg-slate-50 text-slate-700 border-slate-200 hover:bg-slate-100'
                 }`}
               >
-                Module {m.moduleIndex} ({m.section.toUpperCase()} · {m.difficultyTier}) —{' '}
-                {m.questions.length} câu
+                Module {m.moduleIndex} ({m.section.toUpperCase()} · {m.difficultyTier}) — {m.questions.length}{' '}
+                câu
               </button>
             ))}
             <button
@@ -506,52 +476,53 @@ export function ExamEditorClient({
             onClick={() => setShowAppend((v) => !v)}
             className="px-4 py-2 rounded-lg border border-slate-300 text-slate-700 text-xs font-bold hover:bg-slate-50"
           >
-            + Nối thêm từ JSON v5 / Text SatParser
+            + Tải Word / JSON / Văn bản
           </button>
         </div>
 
-        {showAppend && (
-          <div className="p-4 rounded-xl bg-slate-50 border border-slate-200 space-y-2">
-            <textarea
-              rows={5}
-              value={appendText}
-              onChange={(e) => setAppendText(e.target.value)}
-              placeholder="Dán JSON sat-bluebook-ducan v5 hoặc văn bản Câu 1:... để nối tiếp vào module hiện tại..."
-              className="w-full px-3 py-2 border border-slate-300 rounded-lg font-mono text-xs bg-white"
-            />
-            <div className="flex justify-end gap-2">
-              <button
-                onClick={() => setShowAppend(false)}
-                className="px-3 py-1.5 rounded-lg border border-slate-200 text-xs font-bold"
-              >
-                Đóng
-              </button>
-              <button
-                onClick={handleAppendImport}
-                className="px-4 py-1.5 rounded-lg bg-[#004488] text-white text-xs font-bold"
-              >
-                Nối vào module
-              </button>
-            </div>
-          </div>
+        {showAppend && activeModule && (
+          <ExamImport
+            key={activeModule.id}
+            moduleId={activeModule.id}
+            examId={examId}
+            onSaved={async () => {
+              setShowAppend(false);
+              await loadExam();
+              setStatus('Đã nối câu hỏi vào module.');
+            }}
+          />
         )}
       </div>
 
-      {/* Question List */}
+      {activeModule && activeModule.questions.length > 0 && (
+        <BulkEditor
+          key={JSON.stringify(
+            activeModule.questions.map((q) => [
+              q.id,
+              q.skill,
+              q.difficulty,
+              q.correctAnswer,
+              q.stemHtml,
+              q.explAnswerHtml,
+            ]),
+          )}
+          examId={examId}
+          moduleId={activeModule.id}
+          questions={activeModule.questions}
+          refresh={loadExam}
+        />
+      )}
       <div className="space-y-3">
         {!activeModule || activeModule.questions.length === 0 ? (
           <div className="bg-white p-10 rounded-xl border border-dashed border-slate-300 text-center text-sm text-slate-500">
-            Module này chưa có câu hỏi nào. Bấm <b>+ Thêm lẻ 1 câu mới</b> hoặc{' '}
-            <b>+ Thêm câu từ Ngân hàng</b> để bắt đầu.
+            Module này chưa có câu hỏi nào. Bấm <b>+ Thêm lẻ 1 câu mới</b> hoặc <b>+ Thêm câu từ Ngân hàng</b>{' '}
+            để bắt đầu.
           </div>
         ) : (
           activeModule.questions.map((q, idx) => {
             const opts = parseOptions(q.optionsJson);
             return (
-              <div
-                key={q.id}
-                className="bg-white p-4 rounded-xl border border-slate-200 space-y-3 shadow-xs"
-              >
+              <div key={q.id} className="bg-white p-4 rounded-xl border border-slate-200 space-y-3 shadow-xs">
                 <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-100 pb-2.5">
                   <div className="flex flex-wrap items-center gap-2 text-xs">
                     <span className="px-2.5 py-1 rounded-md bg-[#003366] text-white font-black">
@@ -641,9 +612,7 @@ export function ExamEditorClient({
                 </div>
 
                 <div className="space-y-2 text-xs">
-                  {q.stimulusHtml && (
-                    <MathContent className="text-slate-700" html={q.stimulusHtml} />
-                  )}
+                  {q.stimulusHtml && <MathContent className="text-slate-700" html={q.stimulusHtml} />}
                   <MathContent className="font-semibold text-slate-900" html={q.stemHtml} />
                   {q.type === 'mcq' && (
                     <div className="grid grid-cols-1 md:grid-cols-2 gap-1.5 pt-1">
@@ -653,9 +622,7 @@ export function ExamEditorClient({
                           <div
                             key={k}
                             className={`p-2 rounded border flex gap-1.5 ${
-                              isCorrect
-                                ? 'bg-emerald-50 border-emerald-300'
-                                : 'bg-slate-50 border-slate-200'
+                              isCorrect ? 'bg-emerald-50 border-emerald-300' : 'bg-slate-50 border-slate-200'
                             }`}
                           >
                             <b>{k}.</b>

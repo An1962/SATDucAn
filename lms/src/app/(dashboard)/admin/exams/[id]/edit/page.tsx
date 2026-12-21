@@ -12,5 +12,12 @@ export default async function AdminExamEditPage(props: {
 
   const { id } = await props.params;
   const { returnTo } = await props.searchParams;
-  return <ExamEditorClient examId={id} returnTo={returnTo} />;
+  return (
+    <ExamEditorClient
+      examId={id}
+      returnTo={
+        returnTo && /^\/admin\/courses\/[\w-]+(\?lessonId=[\w-]+)?$/.test(returnTo) ? returnTo : undefined
+      }
+    />
+  );
 }

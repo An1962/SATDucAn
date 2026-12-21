@@ -9,6 +9,7 @@ interface StudentRow {
   fullName: string;
   email: string;
   phone: string | null;
+  parentName: string | null;
   parentPhone: string | null;
   parentEmail: string | null;
   source: string;
@@ -36,8 +37,9 @@ export function AdminStudentsClient() {
   // Quick create form
   const [fullName, setFullName] = useState('');
   const [email, setEmail] = useState('');
-  const [password, setPassword] = useState('123456');
+  const [password, setPassword] = useState('');
   const [phone, setPhone] = useState('');
+  const [parentName, setParentName] = useState('');
   const [parentPhone, setParentPhone] = useState('');
   const [parentEmail, setParentEmail] = useState('');
   const [classId, setClassId] = useState('');
@@ -70,6 +72,7 @@ export function AdminStudentsClient() {
         email,
         password,
         phone,
+        parentName,
         parentPhone,
         parentEmail,
         classId,
@@ -81,7 +84,9 @@ export function AdminStudentsClient() {
       setShowCreateModal(false);
       setFullName('');
       setEmail('');
+      setPassword('');
       setPhone('');
+      setParentName('');
       setParentPhone('');
       setParentEmail('');
       setStatusMsg('Đã tạo học viên mới thành công.');
@@ -98,15 +103,13 @@ export function AdminStudentsClient() {
       body: JSON.stringify({ action: 'toggle_lock', isLocked: !s.isLocked }),
     });
     if (res.ok) {
-      setStatusMsg(
-        !s.isLocked ? `Đã khóa tài khoản ${s.fullName}.` : `Đã mở khóa tài khoản ${s.fullName}.`,
-      );
+      setStatusMsg(!s.isLocked ? `Đã khóa tài khoản ${s.fullName}.` : `Đã mở khóa tài khoản ${s.fullName}.`);
       loadStudents();
     }
   }
 
   async function handleResetPassword(s: StudentRow) {
-    const newPassword = prompt(`Nhập mật khẩu mới cho ${s.fullName} (≥ 6 ký tự):`, '123456');
+    const newPassword = prompt(`Nhập mật khẩu mới cho ${s.fullName} (≥ 6 ký tự):`, '');
     if (!newPassword) return;
     const res = await fetch(`/api/admin/students/${s.id}`, {
       method: 'PATCH',
@@ -123,6 +126,7 @@ export function AdminStudentsClient() {
       'Họ và tên': s.fullName,
       Email: s.email,
       SĐT: s.phone || '',
+      'Tên PH': s.parentName || '',
       'Email Phụ huynh': s.parentEmail || '',
       'SĐT Phụ huynh': s.parentPhone || '',
       Nguồn: s.source,
@@ -259,9 +263,7 @@ export function AdminStudentsClient() {
                     </td>
                     <td className="p-3">
                       {s.isLocked ? (
-                        <span className="px-2 py-0.5 rounded bg-red-100 text-red-700 font-bold">
-                          Đã khóa
-                        </span>
+                        <span className="px-2 py-0.5 rounded bg-red-100 text-red-700 font-bold">Đã khóa</span>
                       ) : (
                         <span className="px-2 py-0.5 rounded bg-emerald-100 text-emerald-700 font-bold">
                           Hoạt động
@@ -336,9 +338,13 @@ export function AdminStudentsClient() {
               </div>
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                 <input
+                  type="password"
+                  autoComplete="new-password"
+                  required
+                  minLength={8}
                   value={password}
                   onChange={(e) => setPassword(e.target.value)}
-                  placeholder="Mật khẩu (mặc định 123456)"
+                  placeholder="Mật khẩu (ít nhất 8 ký tự)"
                   className="px-3 py-2 border border-slate-300 rounded-lg text-sm"
                 />
                 <input
@@ -349,6 +355,12 @@ export function AdminStudentsClient() {
                 />
               </div>
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                <input
+                  className="border rounded-lg p-2"
+                  placeholder="Họ tên phụ huynh"
+                  value={parentName}
+                  onChange={(e) => setParentName(e.target.value)}
+                />
                 <input
                   type="email"
                   value={parentEmail}
