@@ -1,11 +1,67 @@
-import { expect, test } from '@playwright/test';
+import { expect, test, type Page } from '@playwright/test';
+import { DEMO_ACCOUNTS } from '../../prisma/demo-accounts';
+
+type Role = 'admin' | 'ta' | 'student';
+const staffPath = '/noi-bo/duc-an';
+
+function credentials(role: Role) {
+  const { email, password } = DEMO_ACCOUNTS.find((account) => account.role === role)!;
+  return { email, password };
+}
+
+test.beforeEach(({ baseURL }) => {
+  expect(['localhost', '127.0.0.1', '[::1]']).toContain(new URL(baseURL!).hostname);
+});
+
+async function login(page: Page, role: Role) {
+  const student = role === 'student';
+  await page.goto(student ? '/login' : staffPath);
+  expect(['localhost', '127.0.0.1', '[::1]']).toContain(new URL(page.url()).hostname);
+  const { email, password } = credentials(role);
+  await page.getByLabel('Email', { exact: true }).fill(email);
+  await page.getByLabel('Mật khẩu', { exact: true }).fill(password);
+  await page.getByRole('button', { name: 'Đăng nhập', exact: true }).click();
+  await expect(page).toHaveURL(student ? /\/student$/ : /\/admin\/classes$/, { timeout: 15000 });
+}
+
+test('Public login leads only to the student portal, including on mobile', async ({ page }) => {
+  await page.setViewportSize({ width: 375, height: 760 });
+  await page.goto('/');
+  await expect(page.locator('a[href*="noi-bo"], a[href*="/admin"]')).toHaveCount(0);
+  await page.getByRole('link', { name: 'Đăng nhập' }).click();
+  await expect(page).toHaveURL(/\/login$/);
+  await expect(page.getByRole('heading', { name: 'Đăng nhập học sinh' })).toBeVisible();
+  expect(await page.content()).not.toContain(staffPath);
+  expect(await page.content()).not.toContain(credentials('admin').email);
+  await expect(page.getByText(/Admin|Trợ giảng|tài khoản test/i)).toHaveCount(0);
+  await expect(page.getByRole('button', { name: 'Đăng nhập' })).toBeInViewport();
+  await page.getByRole('button', { name: 'Hiện mật khẩu' }).click();
+  await expect(page.locator('#password')).toHaveAttribute('type', 'text');
+  await page.getByRole('button', { name: 'Ẩn mật khẩu' }).click();
+  await expect(page.locator('#password')).toHaveAttribute('type', 'password');
+  await login(page, 'student');
+  await page.goto('/admin/classes');
+  await expect(page).toHaveURL(/\/student$/);
+  expect((await page.request.get('/api/admin/questions')).status()).toBe(403);
+});
+
+test('Server refuses cross-portal sign-in even with a supplied role', async ({ page }) => {
+  await page.goto(staffPath);
+  await expect(page.locator('meta[name="robots"]')).toHaveAttribute('content', /noindex/);
+  for (const role of ['admin', 'ta', 'student'] as const) {
+    const staff = role === 'student';
+    const resp = await page.request.post(staff ? staffPath + '/session' : '/api/auth/login', {
+      data: { ...credentials(role), portal: staff ? 'staff' : 'student', role: staff ? 'admin' : 'student' },
+    });
+    expect(resp.status()).toBe(401);
+    expect(resp.headers()['set-cookie']).toBeUndefined();
+    expect((await page.request.get('/api/auth/me')).status()).toBe(401);
+  }
+});
 
 test.describe('SAT Duc An LMS — Core E2E Flows', () => {
-  test('RBAC: Admin login, Student redirect & Gradebook access', async ({ page }) => {
-    await page.goto('/login');
-    await page.getByRole('button', { name: 'Admin' }).click();
-    await page.getByRole('button', { name: 'Đăng nhập' }).click();
-    await expect(page).toHaveURL(/\/admin\/classes/, { timeout: 15000 });
+  test('RBAC: Admin login and Gradebook access', async ({ page }) => {
+    await login(page, 'admin');
 
     // Navigate to Gradebook matrix
     await page.goto('/ta/gradebook');
@@ -15,10 +71,7 @@ test.describe('SAT Duc An LMS — Core E2E Flows', () => {
 
   test('Gradebook saves quick scores and feedback without duplicating a session', async ({ page }) => {
     test.skip(process.env.E2E_DRY_RUN !== '1', 'Requires a dedicated seeded QA class');
-    await page.goto('/login');
-    await page.getByRole('button', { name: 'Trợ giảng' }).click();
-    await page.getByRole('button', { name: 'Đăng nhập' }).click();
-    await expect(page).toHaveURL(/admin\/classes/);
+    await login(page, 'ta');
     await page.goto('/ta/gradebook');
     await page.getByRole('button', { name: 'Đã nộp (10)' }).first().click();
     await page.getByRole('button', { name: 'Chưa nộp (0)' }).nth(1).click();
@@ -48,11 +101,8 @@ test.describe('SAT Duc An LMS — Core E2E Flows', () => {
 
   test('Question Bank lookup and Exam Editor lifecycle', async ({ page }) => {
     test.setTimeout(90000);
-    await page.goto('/login');
+    await login(page, 'admin');
     const button = (name: string | RegExp) => page.getByRole('button', { name });
-    await button('Admin').click();
-    await button('Đăng nhập').click();
-    await expect(page).toHaveURL(/admin\/classes/);
     await page.goto('/admin/exams');
     await button(/Tra cứu Ngân hàng/).click();
     await page.getByPlaceholder(/Tìm từ khóa/).fill('slope');
@@ -112,10 +162,7 @@ test.describe('SAT Duc An LMS — Core E2E Flows', () => {
   });
 
   test('Student Courses & Exam Runner Resume', async ({ page }) => {
-    await page.goto('/login');
-    await page.getByRole('button', { name: 'Học sinh' }).click();
-    await page.getByRole('button', { name: 'Đăng nhập' }).click();
-    await expect(page).toHaveURL(/\/student/);
+    await login(page, 'student');
 
     await page.goto('/student/courses/sat-mastery-1500');
     await expect(page.locator('h1')).toContainText('SAT Mastery 1500+');
@@ -123,10 +170,7 @@ test.describe('SAT Duc An LMS — Core E2E Flows', () => {
   });
 
   test('Public Parent Report: Generate & open shareable link without login', async ({ page, context }) => {
-    await page.goto('/login');
-    await page.getByRole('button', { name: 'Trợ giảng' }).click();
-    await page.getByRole('button', { name: 'Đăng nhập' }).click();
-    await expect(page).toHaveURL(/\/admin\/classes/);
+    await login(page, 'ta');
 
     await page.goto('/ta/reports');
     const genBtn = page.getByRole('button', { name: /Tổng hợp & Xuất link báo cáo/i });
@@ -166,13 +210,7 @@ test('Published standalone exam opens for student, supports reports and hides an
   baseURL,
 }) => {
   test.skip(process.env.E2E_DRY_RUN !== '1', 'Dedicated local QA database only');
-  const login = async (p: typeof page, role: string) => {
-    await p.goto('/login');
-    await p.getByRole('button', { name: role, exact: true }).click();
-    await p.getByRole('button', { name: 'Đăng nhập' }).click();
-    await p.waitForURL(role === 'Admin' ? /admin\/classes/ : /student/);
-  };
-  await login(page, 'Admin');
+  await login(page, 'admin');
   test.setTimeout(90000);
   const title = 'QA Library ' + Date.now();
   const result = await page.request.post('/api/exams/import', {
@@ -212,7 +250,7 @@ test('Published standalone exam opens for student, supports reports and hides an
   }
   const student = await browser.newPage({ baseURL });
   try {
-    await login(student, 'Học sinh');
+    await login(student, 'student');
     const link = student.getByRole('link', { name: new RegExp(title) });
     await expect(link).toBeVisible();
     const started = student.waitForResponse(
@@ -267,10 +305,7 @@ test('Published standalone exam opens for student, supports reports and hides an
 test('Two worksheet contact import, no name-only matching', async ({ page }) => {
   test.skip(process.env.E2E_DRY_RUN !== '1', 'Dedicated local QA database only');
   const x = await import('xlsx');
-  await page.goto('/login');
-  await page.getByRole('button', { name: 'Trợ giảng' }).click();
-  await page.getByRole('button', { name: 'Đăng nhập' }).click();
-  await page.waitForURL(/admin\/classes/);
+  await login(page, 'ta');
   const email = 'roster' + Date.now() + '@example.invalid',
     phone = '09' + String(Date.now()).slice(-8);
   const book = x.utils.book_new();

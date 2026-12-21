@@ -66,5 +66,5 @@ Tài liệu này hướng dẫn từng bước đưa hệ thống LMS lên môi 
 ## 5. Kiểm tra sau khi Golive
 
 - [ ] Truy cập `https://app.satfelis.com/diagnostic` tạo 1 lead test và làm thử bài đầu vào.
-- [ ] Đăng nhập Admin tại `https://app.satfelis.com/login`, kiểm tra `/admin/leads` và `/ta/gradebook`.
+- [ ] Đăng nhập học sinh tại `/login`. Đăng nhập admin hoặc trợ giảng bằng đường dẫn riêng `/noi-bo/duc-an`, kiểm tra `/admin/leads` và `/ta/gradebook`.
 - [ ] Bấm **Gửi thử** email báo cáo phụ huynh để xác nhận Brevo SMTP gửi thành công (`status: sent`).

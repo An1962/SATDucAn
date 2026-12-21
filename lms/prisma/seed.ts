@@ -1,37 +1,8 @@
 import { PrismaClient } from '@prisma/client';
 import bcrypt from 'bcryptjs';
+import { DEMO_ACCOUNTS } from './demo-accounts';
 
 const prisma = new PrismaClient();
-
-const DEMO_ACCOUNTS = [
-  {
-    email: 'admin@satducan.vn',
-    password: 'Admin@123',
-    fullName: 'Thầy Đức An (Admin)',
-    role: 'admin',
-    phone: '0901000001',
-    parentPhone: null,
-    parentEmail: null,
-  },
-  {
-    email: 'ta@satducan.vn',
-    password: 'Ta@12345',
-    fullName: 'Nguyễn Minh (Trợ giảng)',
-    role: 'ta',
-    phone: '0901000002',
-    parentPhone: null,
-    parentEmail: null,
-  },
-  {
-    email: 'student@satducan.vn',
-    password: 'Student@123',
-    fullName: 'Trần Bảo An (Học sinh)',
-    role: 'student',
-    phone: '0900000003',
-    parentPhone: '0900000099',
-    parentEmail: 'parent.sample@example.com',
-  },
-];
 
 async function main() {
   console.log('=== Seeding SAT Duc An LMS Database ===');
