@@ -1,5 +1,6 @@
 'use client';
 
+import { scoreText } from '@/lib/sat/marks';
 import { useEffect, useState } from 'react';
 import { useParams } from 'next/navigation';
 
@@ -8,7 +9,7 @@ interface ReportPayload {
   periodLabel: string;
   taComment: string;
   createdAt: string;
-  student: { fullName: string; parentPhone: string | null; parentEmail: string | null };
+  student: { fullName: string };
   class: { name: string; courseLevel: string; scheduleText: string | null };
   summary: {
     attendance: {
@@ -26,6 +27,8 @@ interface ReportPayload {
     };
     testResults: Array<{
       title: string;
+      status?: string;
+      taFeedback?: string;
       taskType: string;
       rawCorrect: number;
       rawTotal: number;
@@ -100,17 +103,18 @@ export default function PublicParentReportPage() {
             <div className="p-4 rounded-xl bg-emerald-50 border border-emerald-200">
               <div className="text-xs font-bold uppercase text-emerald-700">Chuyên cần</div>
               <div className="text-3xl font-black text-emerald-800 mt-1">
-                {summary.attendance?.attendanceRatePercent ?? 100}%
+                {summary.attendance?.totalSessions ? summary.attendance.attendanceRatePercent + '%' : '—'}
               </div>
               <div className="text-xs text-emerald-700 mt-1">
-                {summary.attendance?.presentCount ?? 0} có mặt / {summary.attendance?.totalSessions ?? 0} buổi
+                {(summary.attendance?.presentCount ?? 0) + (summary.attendance?.lateCount ?? 0)} tham dự /{' '}
+                {summary.attendance?.totalSessions ?? 0} buổi
               </div>
             </div>
 
             <div className="p-4 rounded-xl bg-blue-50 border border-blue-200">
               <div className="text-xs font-bold uppercase text-[#003366]">Hoàn thành BTVN</div>
               <div className="text-3xl font-black text-[#003366] mt-1">
-                {summary.homework?.completionRatePercent ?? 100}%
+                {summary.homework?.assignedCount ? summary.homework.completionRatePercent + '%' : '—'}
               </div>
               <div className="text-xs text-blue-800 mt-1">
                 {summary.homework?.completedCount ?? 0} / {summary.homework?.assignedCount ?? 0} bài đã nộp
@@ -136,16 +140,11 @@ export default function PublicParentReportPage() {
                     key={idx}
                     className="p-3 rounded-lg bg-slate-50 border border-slate-200 flex items-center justify-between text-sm"
                   >
-                    <span className="font-semibold text-slate-800">{t.title}</span>
-                    <span className="font-bold text-[#003366]">
-                      {t.taskType === 'webtest'
-                        ? t.totalScore != null
-                          ? `${t.totalScore}/800 (${t.rawCorrect}/${t.rawTotal} đúng)`
-                          : `${t.rawCorrect}/${t.rawTotal} đúng`
-                        : t.manualScore != null
-                        ? `${t.manualScore} điểm`
-                        : 'Đã nộp'}
+                    <span className="font-semibold text-slate-800">
+                      {t.title}
+                      {t.taFeedback && <small className="block text-slate-600">{t.taFeedback}</small>}
                     </span>
+                    <span className="font-bold text-[#003366]">{scoreText(t)}</span>
                   </div>
                 ))}
               </div>
@@ -177,7 +176,7 @@ export default function PublicParentReportPage() {
               Nhận xét của Trợ giảng / Giáo viên
             </div>
             <p className="text-sm text-slate-800 whitespace-pre-line">
-              {report.taComment || 'Học viên tham gia lớp đều đặn và hoàn thành tốt các bài tập được giao.'}
+              {report.taComment || 'Chưa có nhận xét.'}
             </p>
           </div>
         </div>

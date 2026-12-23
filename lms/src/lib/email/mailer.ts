@@ -1,3 +1,5 @@
+import { randomUUID } from 'node:crypto';
+import { scoreText } from '@/lib/sat/marks';
 import nodemailer from 'nodemailer';
 import { prisma } from '@/lib/db';
 
@@ -5,10 +7,12 @@ export interface ParentReportEmailInput {
   studentName: string;
   className: string;
   periodLabel: string;
-  attendanceRatePercent: number;
-  homeworkRatePercent: number;
+  attendanceRatePercent: number | null;
+  homeworkRatePercent: number | null;
   testResults: Array<{
     title: string;
+    status?: string;
+    taFeedback?: string;
     taskType: string;
     rawCorrect: number;
     rawTotal: number;
@@ -31,17 +35,10 @@ export function buildParentReportEmailHtml(input: ParentReportEmailInput): strin
   const rowsHtml = input.testResults.length
     ? input.testResults
         .map((t) => {
-          const scoreLabel =
-            t.taskType === 'webtest'
-              ? t.totalScore != null
-                ? `${t.totalScore}/800 (${t.rawCorrect}/${t.rawTotal})`
-                : `${t.rawCorrect}/${t.rawTotal} đúng`
-              : t.manualScore != null
-              ? `${t.manualScore}/10`
-              : 'Đã nộp';
+          const scoreLabel = scoreText(t);
           return `
             <tr>
-              <td style="padding:10px 12px;border-bottom:1px solid #e2e8f0;color:#1e293b;font-size:14px;">${esc(t.title)}</td>
+              <td style="padding:10px 12px;border-bottom:1px solid #e2e8f0;color:#1e293b;font-size:14px;">${esc(t.title)}${t.taFeedback ? `<br><small>${esc(t.taFeedback)}</small>` : ''}</td>
               <td style="padding:10px 12px;border-bottom:1px solid #e2e8f0;color:#0F5286;font-weight:700;font-size:14px;text-align:right;white-space:nowrap;">${esc(scoreLabel)}</td>
             </tr>`;
         })
@@ -74,12 +71,12 @@ export function buildParentReportEmailHtml(input: ParentReportEmailInput): strin
                 <tr>
                   <td width="48%" style="background-color:#ecfdf5;border:1px solid #a7f3d0;border-radius:10px;padding:14px;">
                     <div style="font-size:11px;font-weight:700;color:#047857;text-transform:uppercase;">Chuyên cần</div>
-                    <div style="font-size:26px;font-weight:900;color:#065f46;margin-top:4px;">${input.attendanceRatePercent}%</div>
+                    <div style="font-size:26px;font-weight:900;color:#065f46;margin-top:4px;">${input.attendanceRatePercent == null ? '—' : input.attendanceRatePercent + '%'}</div>
                   </td>
                   <td width="4%"></td>
                   <td width="48%" style="background-color:#eff6ff;border:1px solid #bfdbfe;border-radius:10px;padding:14px;">
                     <div style="font-size:11px;font-weight:700;color:#0F5286;text-transform:uppercase;">Hoàn thành BTVN</div>
-                    <div style="font-size:26px;font-weight:900;color:#004488;margin-top:4px;">${input.homeworkRatePercent}%</div>
+                    <div style="font-size:26px;font-weight:900;color:#004488;margin-top:4px;">${input.homeworkRatePercent == null ? '—' : input.homeworkRatePercent + '%'}</div>
                   </td>
                 </tr>
               </table>
@@ -101,7 +98,7 @@ export function buildParentReportEmailHtml(input: ParentReportEmailInput): strin
             <td style="padding:4px 24px 20px;">
               <div style="background-color:#f8fafc;border-left:4px solid #FFD700;border-radius:6px;padding:12px 14px;">
                 <div style="font-size:11px;font-weight:800;color:#475569;text-transform:uppercase;margin-bottom:4px;">Nhận xét của Trợ giảng / Giáo viên</div>
-                <div style="font-size:14px;color:#1e293b;line-height:1.5;">${esc(input.taComment || 'Học viên tham gia lớp đầy đủ và hoàn thành tốt các nhiệm vụ được giao.')}</div>
+                <div style="font-size:14px;color:#1e293b;line-height:1.5;">${esc(input.taComment || 'Chưa có nhận xét.')}</div>
               </div>
             </td>
           </tr>
@@ -128,68 +125,102 @@ export function buildParentReportEmailHtml(input: ParentReportEmailInput): strin
 </html>`;
 }
 
+export function validMailbox(value: string) {
+  return value.length <= 254 && /^[^\s@,;<>"]+@[^\s@,;<>"]+\.[^\s@,;<>"]+$/.test(value);
+}
+function transport() {
+  const host = process.env.SMTP_HOST?.trim(),
+    port = Number(process.env.SMTP_PORT || 587),
+    user = process.env.SMTP_USER?.trim(),
+    pass = process.env.SMTP_PASS?.trim();
+  if (!host || !user || !pass || process.env.E2E_DRY_RUN === '1') return null;
+  return nodemailer.createTransport({
+    host,
+    port,
+    secure: port === 465,
+    requireTLS: port !== 465,
+    auth: { user, pass },
+    connectionTimeout: 8000,
+    greetingTimeout: 8000,
+    socketTimeout: 15000,
+  });
+}
+function describe(err: unknown) {
+  const e = err as { code?: string; responseCode?: number; response?: string };
+  if (/unauthori[sz]ed ip|ip address.*(not|block)|ip.*whitelist/i.test(e.response || ''))
+    return 'Brevo từ chối IP gửi. Kiểm tra Authorized IPs cho SMTP.';
+  if (e.code === 'EAUTH' || e.responseCode === 535)
+    return 'SMTP từ chối xác thực. Kiểm tra SMTP Login, SMTP key và IP được cấp quyền.';
+  if (e.responseCode)
+    return (
+      'Máy chủ SMTP từ chối thư (' +
+      Number(e.responseCode) +
+      '). Kiểm tra địa chỉ gửi, người nhận và hạn mức.'
+    );
+  return 'Không xác nhận được kết quả từ SMTP. Kiểm tra nhật ký Brevo trước khi gửi lại.';
+}
+export async function verifyMail() {
+  const smtp = transport();
+  if (!smtp)
+    return { status: 'dry_run', message: 'Chưa bật gửi thật. Kiểm tra SMTP_HOST, SMTP_USER và SMTP_PASS.' };
+  try {
+    await smtp.verify();
+    return { status: 'ready', message: 'Đã kết nối và xác thực SMTP. Chưa gửi thư.' };
+  } catch (err) {
+    return { status: 'failed', message: describe(err) };
+  } finally {
+    smtp.close();
+  }
+}
 export async function sendParentReportEmail(params: {
   reportId: string;
   recipientEmail: string;
   subject: string;
   html: string;
-}): Promise<{ status: 'sent' | 'failed' | 'dry_run'; errorMessage?: string }> {
-  const host = process.env.SMTP_HOST?.trim();
-  const port = Number(process.env.SMTP_PORT || 587);
-  const user = process.env.SMTP_USER?.trim();
-  const pass = process.env.SMTP_PASS?.trim();
-  const from = process.env.SMTP_FROM?.trim() || 'SAT Thu Khoa Duc An <noreply@satducan.vn>';
-
-  // Safe dry_run fallback when SMTP is not configured
-  if (!host || !pass) {
-    await prisma.emailLog.create({
-      data: {
-        reportId: params.reportId,
-        recipientEmail: params.recipientEmail,
-        subject: params.subject,
-        status: 'dry_run',
-        errorMessage: 'SMTP_HOST hoặc SMTP_PASS chưa được cấu hình (chế độ dry_run).',
-      },
-    });
+  deliveryKey?: string;
+}) {
+  const { reportId, recipientEmail, subject, html, deliveryKey } = params;
+  if (!validMailbox(recipientEmail)) return { status: 'failed', errorMessage: 'Email không hợp lệ.' };
+  const smtp = transport();
+  if (!smtp) {
+    await prisma.emailLog.create({ data: { reportId, recipientEmail, subject, status: 'dry_run' } });
     return { status: 'dry_run' };
   }
-
+  const id = deliveryKey || randomUUID();
   try {
-    const transporter = nodemailer.createTransport({
-      host,
-      port,
-      secure: port === 465,
-      auth: user ? { user, pass } : undefined,
-    });
-
-    await transporter.sendMail({
-      from,
-      to: params.recipientEmail,
-      subject: params.subject,
-      html: params.html,
-    });
-
-    await prisma.emailLog.create({
-      data: {
-        reportId: params.reportId,
-        recipientEmail: params.recipientEmail,
-        subject: params.subject,
-        status: 'sent',
-      },
-    });
-
-    return { status: 'sent' };
+    await prisma.emailLog.create({ data: { id, reportId, recipientEmail, subject, status: 'sending' } });
   } catch (err) {
-    const msg = err instanceof Error ? err.message : 'SMTP error';
-    await prisma.emailLog.create({
-      data: {
-        reportId: params.reportId,
-        recipientEmail: params.recipientEmail,
-        subject: params.subject,
-        status: 'failed',
-        errorMessage: msg,
-      },
+    if ((err as { code?: string }).code !== 'P2002' || !deliveryKey) throw err;
+    const retry = await prisma.emailLog.updateMany({
+      where: { id, status: 'failed' },
+      data: { reportId, status: 'sending', sentAt: new Date(), errorMessage: null },
     });
-    return { status: 'failed', errorMessage: msg };
+    if (!retry.count)
+      return {
+        status: 'skipped_duplicate',
+        errorMessage: 'Nội dung đã gửi hoặc đang xử lý. Kiểm tra lịch sử gửi.',
+      };
   }
+  let status = 'sent',
+    errorMessage: string | undefined;
+  try {
+    const result = await smtp.sendMail({
+      from: process.env.SMTP_FROM?.trim() || 'SAT Thu Khoa Duc An <noreply@satducan.vn>',
+      to: recipientEmail,
+      subject,
+      html,
+    });
+    if (!result.accepted.length) {
+      status = 'failed';
+      errorMessage = 'SMTP không chấp nhận người nhận.';
+    }
+  } catch (err) {
+    const e = err as { responseCode?: number; code?: string; command?: string };
+    status = e.responseCode || e.command === 'CONN' || e.code === 'EAUTH' ? 'failed' : 'unknown';
+    errorMessage = describe(err);
+  } finally {
+    smtp.close();
+  }
+  await prisma.emailLog.update({ where: { id }, data: { status, errorMessage, sentAt: new Date() } });
+  return { status, errorMessage };
 }

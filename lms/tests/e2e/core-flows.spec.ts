@@ -338,3 +338,137 @@ test('Two worksheet contact import, no name-only matching', async ({ page }) => 
   expect((await send('false')).summary.created).toBe(1);
   expect((await send('true')).summary).toMatchObject({ created: 0, updated: 1, errorCount: 1 });
 });
+test('Class deadline, student submission, saved marks and private parent updates', async ({
+  page,
+  browser,
+  baseURL,
+}) => {
+  test.skip(process.env.E2E_DRY_RUN !== '1', 'Dedicated local QA only');
+  test.setTimeout(120000);
+  await login(page, 'ta');
+  const post = async (path: string, data: object) => {
+    const res = await page.request.post('/api/' + path, { data });
+    expect(res.ok(), path + ' ' + res.status()).toBeTruthy();
+    return res.json();
+  };
+  expect((await post('reports/send', { mode: 'verify' })).status).toBe('dry_run');
+  const name = 'QA lớp ' + Date.now();
+  const group = (await post('classes', { name })).class;
+  const classId = group.id;
+  const path = 'classes/' + classId;
+  const first = (await post(path + '/members', { email: credentials('student').email })).member.user;
+  const second = (
+    await post(path + '/members', {
+      fullName: 'QA B',
+      email: 'qa' + Date.now() + '@example.invalid',
+      password: 'ClassQA-' + Date.now(),
+      parentEmail: 'parent-b@example.invalid',
+    })
+  ).member.user;
+  const task = (
+    await post('assignments', {
+      classId,
+      title: 'QA Dịch ' + Date.now(),
+      taskType: 'manual_task',
+      autoFullScoreOnSubmit: false,
+    })
+  ).assignment;
+  const deadline = new Date(Date.now() + 15 * 60000).toISOString();
+  await post(path + '/plan', { op: 'assign', ids: [task.id], deadline, lockAfter: true });
+  const student = await browser.newPage({ baseURL });
+  try {
+    await login(student, 'student');
+    const reminder = (
+      await (await student.request.get('/api/assignments?reminders=1')).json()
+    ).assignments.find((a: { id: string }) => a.id === task.id);
+    expect(reminder.dueAt).toBe(deadline);
+    expect((await student.request.get('/api/' + path + '/sessions')).status()).toBe(403);
+    const submit = async () =>
+      expect(
+        (
+          await student.request.post('/api/attempts', {
+            data: { assignmentId: task.id, note: 'QA translation' },
+          })
+        ).status(),
+      ).toBe(201);
+    await submit();
+    await page.goto('/ta/assignments?classId=' + classId);
+    await expect(page.getByText(task.title, { exact: true })).toBeVisible();
+    await expect(page.getByText('1/2 đã nộp')).toBeVisible();
+    await page.goto('/ta/gradebook/' + classId);
+    await page.getByPlaceholder('Điểm', { exact: true }).first().fill('8.5');
+    await page.getByRole('button', { name: 'Chưa nộp (0)' }).nth(1).click();
+    await page.getByLabel('Nhận xét ' + first.email, { exact: true }).fill('QA private A');
+    await page.getByLabel('Nhận xét ' + second.email, { exact: true }).fill('QA private B');
+    await page.locator('tbody select').nth(1).selectOption('absent_excused');
+    const save = async () => {
+      const wait = page.waitForResponse(
+        (r) => r.url().includes('/gradebook') && r.request().method() === 'POST',
+      );
+      await page.getByRole('button', { name: 'Lưu toàn bộ bảng điểm' }).click();
+      const res = await wait;
+      expect(res.ok()).toBeTruthy();
+      await expect(page.getByRole('button', { name: 'Xem trước Email' })).toBeVisible();
+      return (await res.json()).sessionId;
+    };
+    const sessionId = await save();
+    const load = async () =>
+      (await page.request.get('/api/' + path + '/gradebook?sessionId=' + sessionId)).json();
+    const saved = await load();
+    expect(saved.scoresMap[second.id][task.id].status).toBe('missing');
+    const version = saved.version;
+    const reportsPage = await page.context().newPage();
+    await reportsPage.goto('/ta/reports?classId=' + classId);
+    await reportsPage.getByLabel('Phạm vi báo cáo').selectOption(sessionId);
+    await expect(reportsPage.getByRole('button', { name: /Gửi báo cáo hàng loạt/ })).toContainText('(2)');
+    await reportsPage.getByRole('button', { name: 'Xem trước Email' }).click();
+    await expect(reportsPage.frameLocator('iframe[title="Email Preview"]').locator('body')).toContainText(
+      'QA private A',
+    );
+    await reportsPage.close();
+    const history = await (await page.request.get('/api/' + path + '/gradebook?history=1')).json();
+    expect(history.history[0].rows).toHaveLength(2);
+    const base = { classId, sessionId, version };
+    await submit();
+    expect((await load()).scoresMap[first.id][task.id].manualScore).toBe(8.5);
+    const previous = (await post('reports/send', { ...base, mode: 'preview', studentId: first.id })).html;
+    expect(previous).toContain('8.5/10');
+    expect(previous).toContain('QA private A');
+    expect(previous).not.toContain('QA private B');
+    expect(
+      (await (await page.request.get('/api/reports/generate?classId=' + classId)).json()).reports,
+    ).toHaveLength(0);
+    const batch = await post('reports/send', {
+      ...base,
+      mode: 'batch',
+      studentIds: [first.id, second.id],
+      recipients: { [first.id]: first.parentEmail, [second.id]: second.parentEmail },
+      taComment: 'wrong',
+    });
+    expect(batch.results.map((r: { status: string }) => r.status)).toEqual(['dry_run', 'dry_run']);
+    const reports = (await (await page.request.get('/api/reports/generate?classId=' + classId)).json())
+      .reports;
+    expect(reports).toHaveLength(2);
+    const b = reports.find((r: { studentId: string }) => r.studentId === second.id);
+    expect(b.taComment).toBe('QA private B');
+    const shared = (await (await student.request.get('/api/reports/share/' + b.shareToken)).json()).report;
+    expect(shared.student.parentEmail).toBeUndefined();
+    expect(shared.summary.attendance.attendanceRatePercent).toBe(0);
+    expect(shared.summary.homework.completedCount).toBe(0);
+    expect(shared.summary.testResults[0].status).toBe('missing');
+    await page.getByPlaceholder('Điểm', { exact: true }).first().fill('9');
+    expect(await save()).toBe(sessionId);
+    expect(
+      (
+        await page.request.post('/api/reports/send', {
+          data: { ...base, mode: 'preview', studentId: first.id },
+        })
+      ).status(),
+    ).toBe(409);
+    const live = await (await page.request.get('/api/' + path + '/gradebook?sessionId=new')).json();
+    expect(live.scoresMap[first.id][task.id].manualScore).toBeNull();
+    expect((await load()).scoresMap[first.id][task.id].manualScore).toBe(9);
+  } finally {
+    await student.close();
+  }
+});

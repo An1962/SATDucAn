@@ -1,96 +1,138 @@
-import crypto from 'crypto';
+import crypto from 'node:crypto';
 import { prisma } from '@/lib/db';
-import { calculateAttendanceRate, extractTopWeakSkills } from '@/lib/sat/analytics';
-
+import { calculateAttendanceRate, extractTopWeakSkills } from './analytics';
+import { isComplete, type Book } from './marks';
+export class ReportConflict extends Error {}
 export async function createParentReportRecord(params: {
   classId: string;
   studentId: string;
   periodLabel: string;
   taComment: string;
-  assignmentIds?: string[];
+  sessionId?: string;
+  version?: string;
+  preview?: boolean;
 }) {
-  const attendanceRecords = await prisma.attendanceRecord.findMany({
-    where: {
-      studentId: params.studentId,
-      session: { classId: params.classId },
-    },
+  const { classId, studentId, sessionId } = params;
+  const selected = sessionId
+    ? await prisma.studySession.findFirst({ where: { id: sessionId, classId } })
+    : null;
+  const saved = selected
+    ? await prisma.systemSetting.findUnique({ where: { key: 'grading/' + selected.id } })
+    : null;
+  const book: Book | undefined = saved ? JSON.parse(saved.value) : undefined;
+  if (
+    sessionId &&
+    (!selected ||
+      !saved ||
+      saved.updatedAt.toISOString() !== params.version ||
+      !book?.cells?.[studentId] ||
+      !Object.hasOwn(book.feedback, studentId))
+  )
+    throw new ReportConflict('Buổi học đã thay đổi hoặc chưa có điểm của học viên. Hãy tải lại bảng điểm.');
+  const records = await prisma.attendanceRecord.findMany({
+    where: { studentId, sessionId: sessionId || undefined, session: { classId } },
+    select: { status: true },
   });
-  const attendance = calculateAttendanceRate(attendanceRecords.map((r) => r.status));
-
-  const tasks = await prisma.classTask.findMany({ where: { classId: params.classId } });
-  const assignments = await prisma.assignment.findMany({
-    where: Array.isArray(params.assignmentIds)
-      ? { id: { in: params.assignmentIds.map(String) } }
-      : { OR: [{ classId: params.classId }, { id: { in: tasks.map((t) => t.assignmentId) } }] },
-    include: {
-      attempts: {
-        where: { studentId: params.studentId, status: { in: ['submitted', 'graded'] } },
-        orderBy: { submittedAt: 'desc' },
+  const attendance = calculateAttendanceRate(records.map((r) => r.status));
+  async function liveResults() {
+    const tasks = await prisma.classTask.findMany({ where: { classId } });
+    const assignments = await prisma.assignment.findMany({
+      where: { OR: [{ classId }, { id: { in: tasks.map((t) => t.assignmentId) } }] },
+      select: {
+        title: true,
+        taskType: true,
+        attempts: {
+          where: { studentId },
+          take: 1,
+          orderBy: [{ submittedAt: { sort: 'desc', nulls: 'last' } }, { startedAt: 'desc' }],
+          select: {
+            status: true,
+            rawCorrect: true,
+            rawTotal: true,
+            totalScore: true,
+            manualScore: true,
+            submittedAt: true,
+            taFeedback: true,
+          },
+        },
       },
-    },
-    orderBy: { createdAt: 'asc' },
-  });
-
-  const completedAssignments = assignments.filter((a) => {
-    const latest = a.attempts[0];
-    return latest && (a.taskType !== 'manual_task' || latest.manualScore !== 0);
-  }).length;
-  const homeworkRatePercent =
-    assignments.length > 0 ? Math.round((completedAssignments / assignments.length) * 100) : 100;
-
-  const testResults = assignments
-    .filter((a) => a.attempts.length > 0)
-    .map((a) => {
-      const latest = a.attempts[0];
-      return {
-        title: a.title,
-        taskType: a.taskType,
-        rawCorrect: latest.rawCorrect,
-        rawTotal: latest.rawTotal,
-        totalScore: latest.totalScore,
-        manualScore: latest.manualScore,
-        submittedAt: latest.submittedAt,
-      };
+      orderBy: { createdAt: 'asc' },
     });
-
-  const errorLogs = await prisma.errorLog.findMany({
-    where: { studentId: params.studentId, resolved: false },
-    include: { question: { select: { skill: true } } },
+    return assignments.map((a) => ({
+      title: a.title,
+      taskType: a.taskType,
+      status: a.attempts[0]?.status ?? 'not_started',
+      rawCorrect: a.attempts[0]?.rawCorrect ?? 0,
+      rawTotal: a.attempts[0]?.rawTotal ?? 0,
+      totalScore: a.attempts[0]?.totalScore ?? null,
+      manualScore: a.attempts[0]?.manualScore ?? null,
+      submittedAt: a.attempts[0]?.submittedAt ?? null,
+      taFeedback: a.attempts[0]?.taFeedback || '',
+    }));
+  }
+  const testResults = book
+    ? book.ids.map((id) => {
+        const { status, rawCorrect, rawTotal, totalScore, manualScore, submittedAt, taFeedback } =
+          book.cells[studentId][id];
+        return {
+          ...book.titles[id],
+          status,
+          rawCorrect,
+          rawTotal,
+          totalScore,
+          manualScore,
+          submittedAt,
+          taFeedback,
+        };
+      })
+    : await liveResults();
+  const completedCount = testResults.filter((t) => isComplete(t.status)).length;
+  const assignedCount = testResults.length;
+  const errors = await prisma.errorLog.findMany({
+    where: {
+      studentId,
+      resolved: false,
+      ...(book
+        ? {
+            lastAttemptId: {
+              in: Object.values(book.cells[studentId]).flatMap((m) => (m.attemptId ? [m.attemptId] : [])),
+            },
+          }
+        : {}),
+    },
+    select: { question: { select: { skill: true } } },
   });
-  const weakSkills = extractTopWeakSkills(errorLogs.map((e) => e.question.skill));
-
   const summary = {
     attendance,
     homework: {
-      assignedCount: assignments.length,
-      completedCount: completedAssignments,
-      completionRatePercent: homeworkRatePercent,
+      assignedCount,
+      completedCount,
+      completionRatePercent: assignedCount ? Math.round((completedCount * 100) / assignedCount) : 0,
     },
     testResults,
-    weakSkills,
-    unresolvedErrorCount: errorLogs.length,
+    weakSkills: extractTopWeakSkills(errors.map((e) => e.question.skill)),
+    unresolvedErrorCount: errors.length,
   };
-
-  const shareToken = crypto.randomBytes(12).toString('hex');
-  const expiresAt = new Date(Date.now() + 30 * 24 * 60 * 60 * 1000);
-
+  const data = {
+    studentId,
+    classId,
+    periodLabel: selected?.topic || params.periodLabel,
+    summaryJson: JSON.stringify(summary),
+    taComment: book ? book.feedback[studentId] : params.taComment,
+    shareToken: crypto.randomBytes(16).toString('hex'),
+    expiresAt: new Date(Date.now() + 30 * 86400000),
+  };
+  const select = { id: true, fullName: true, email: true, parentPhone: true, parentEmail: true } as const;
+  if (params.preview) {
+    const [student, group] = await Promise.all([
+      prisma.user.findUniqueOrThrow({ where: { id: studentId }, select }),
+      prisma.class.findUniqueOrThrow({ where: { id: classId }, select: { id: true, name: true } }),
+    ]);
+    return { report: { ...data, id: '', student, class: group }, summary };
+  }
   const report = await prisma.parentReport.create({
-    data: {
-      studentId: params.studentId,
-      classId: params.classId,
-      periodLabel: params.periodLabel,
-      summaryJson: JSON.stringify(summary),
-      taComment: params.taComment,
-      shareToken,
-      expiresAt,
-    },
-    include: {
-      student: {
-        select: { id: true, fullName: true, email: true, parentPhone: true, parentEmail: true },
-      },
-      class: { select: { id: true, name: true } },
-    },
+    data,
+    include: { student: { select }, class: { select: { id: true, name: true } } },
   });
-
   return { report, summary };
 }

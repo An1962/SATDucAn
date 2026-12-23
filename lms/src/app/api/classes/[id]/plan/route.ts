@@ -29,7 +29,20 @@ export async function GET(req: Request, ctx: Context) {
     prisma.classTask.findMany({ where: { classId } }),
     prisma.assignment.findMany({
       where: { NOT: { id: { startsWith: 'practice-' } } },
-      select: { id: true, classId: true, title: true, exam: { select: { isPublished: true } } },
+      select: {
+        id: true,
+        classId: true,
+        title: true,
+        exam: {
+          select: {
+            isPublished: true,
+            modules: {
+              where: { moduleIndex: 1, questions: { some: { isArchived: false } } },
+              select: { id: true },
+            },
+          },
+        },
+      },
       orderBy: { title: 'asc' },
     }),
     prisma.lesson.findMany({
@@ -43,7 +56,7 @@ export async function GET(req: Request, ctx: Context) {
   ]);
   const options = assignments.flatMap((a) => {
     const course = links.find((l) => l.assignmentId === a.id)?.section.course.title;
-    return (course || a.classId === classId) && (!a.exam || a.exam.isPublished)
+    return (course || a.classId === classId) && (!a.exam || (a.exam.isPublished && a.exam.modules.length > 0))
       ? [{ id: a.id, title: a.title, course: course || 'Bài của lớp' }]
       : [];
   });
@@ -90,7 +103,8 @@ export async function POST(req: Request, ctx: Context) {
   } else if (b.op === 'assign' && ids.length) {
     const deadline = new Date(b.deadline),
       lockAfter = b.lockAfter === true;
-    if (!Number.isFinite(+deadline)) return invalid('Chọn hạn nộp.');
+    if (!Number.isFinite(+deadline) || deadline <= new Date())
+      return invalid('Chọn hạn nộp trong tương lai.');
     const lessons = await prisma.lesson.findMany({
       where: {
         assignmentId: { in: ids },
@@ -100,10 +114,28 @@ export async function POST(req: Request, ctx: Context) {
     });
     if (
       (await prisma.assignment.count({
-        where: { id: { in: ids }, OR: [{ classId }, { id: { in: lessons.map((l) => l.assignmentId!) } }] },
+        where: {
+          id: { in: ids },
+          AND: [
+            { OR: [{ classId }, { id: { in: lessons.map((l) => l.assignmentId!) } }] },
+            {
+              OR: [
+                { taskType: 'manual_task' },
+                {
+                  exam: {
+                    isPublished: true,
+                    modules: { some: { moduleIndex: 1, questions: { some: { isArchived: false } } } },
+                  },
+                },
+              ],
+            },
+            { openAt: { lt: deadline } },
+            { OR: [{ closeAt: null }, { closeAt: { gte: deadline } }] },
+          ],
+        },
       })) !== ids.length
     )
-      return invalid('Bài không còn khả dụng.');
+      return invalid('Kiểm tra lại trạng thái công bố và thời gian mở, đóng bài so với hạn nộp.');
     await prisma.$transaction([
       prisma.classTask.deleteMany({ where: { classId, assignmentId: { in: ids } } }),
       prisma.classTask.createMany({

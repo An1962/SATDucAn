@@ -1,4 +1,4 @@
-import { createParentReportRecord } from '@/lib/sat/report-builder';
+import { ReportConflict, createParentReportRecord } from '@/lib/sat/report-builder';
 import { NextRequest, NextResponse } from 'next/server';
 import { prisma } from '@/lib/db';
 import { requireRole } from '@/lib/auth';
@@ -10,7 +10,18 @@ export async function GET(req: NextRequest) {
   const classId = req.nextUrl.searchParams.get('classId');
   const reports = await prisma.parentReport.findMany({
     where: classId ? { classId } : {},
-    include: {
+    select: {
+      id: true,
+      classId: true,
+      studentId: true,
+      periodLabel: true,
+      createdAt: true,
+      taComment: true,
+      shareToken: true,
+      emailLogs: {
+        select: { status: true, recipientEmail: true, sentAt: true, errorMessage: true, subject: true },
+        orderBy: { sentAt: 'desc' },
+      },
       student: {
         select: { id: true, fullName: true, email: true, parentPhone: true, parentEmail: true },
       },
@@ -43,10 +54,17 @@ export async function POST(req: NextRequest) {
       where: { classId, userId: studentId, memberRole: 'student' },
     });
     if (!member) return NextResponse.json({ error: 'Học sinh không thuộc lớp.' }, { status: 400 });
-    const { report } = await createParentReportRecord({ classId, studentId, periodLabel, taComment });
+    const { report } = await createParentReportRecord({
+      classId,
+      studentId,
+      periodLabel,
+      taComment,
+      sessionId: body.sessionId,
+      version: body.version,
+    });
     return NextResponse.json({ report }, { status: 201 });
   } catch (err) {
-    console.error('Generate parent report error:', err);
+    if (err instanceof ReportConflict) return NextResponse.json({ error: err.message }, { status: 409 });
     return NextResponse.json({ error: 'Không thể tạo báo cáo phụ huynh.' }, { status: 500 });
   }
 }

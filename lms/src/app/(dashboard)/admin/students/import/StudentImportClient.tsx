@@ -24,6 +24,9 @@ export function StudentImportClient({ admin }: { admin: boolean }) {
     [url, link] = useState(''),
     [auto, toggle] = useState(false),
     [connected, connect] = useState(false);
+  const [tabs, setTabs] = useState<string[]>([]),
+    [classes, setClasses] = useState<string[]>([]),
+    [className, setClass] = useState('');
   const path = '/api/admin/students/import';
   useEffect(() => {
     fetch(path)
@@ -34,18 +37,44 @@ export function StudentImportClient({ admin }: { admin: boolean }) {
         connect(d.connected);
       });
   }, []);
-  async function sync(save: boolean) {
+  async function sync(save: boolean, check = false) {
+    if (
+      !save &&
+      !check &&
+      !parents &&
+      !confirm(
+        'Tạo tài khoản cho học sinh hợp lệ trong ' +
+          (className || 'tất cả các lớp') +
+          '? Hãy tải danh sách mật khẩu tạm sau khi nhập.',
+      )
+    )
+      return;
     setUploading(true);
     try {
       const res = await fetch(path, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ save, url, auto, sync: 'manual', parents }),
+        body: JSON.stringify({ save, url, auto, sync: check ? 'check' : 'manual', className, parents }),
       });
       const data = await res.json();
       if (!res.ok) return setStatusMsg(data.error);
-      if (save) connect(true);
-      else setResult(data);
+      if (check) {
+        setTabs(data.tabs);
+        setClasses(data.classes);
+        setClass('');
+        toggle(data.auto);
+        return setStatusMsg(
+          'Đọc được cả hai tab. Có ' +
+            data.conflicts +
+            ' dòng phụ huynh có thông tin mâu thuẫn cần đối chiếu. Chưa nhập dữ liệu.',
+        );
+      }
+      if (save) {
+        connect(true);
+        setTabs([]);
+        setClasses([]);
+        setClass('');
+      } else setResult(data);
       setStatusMsg(save ? 'Đã lưu cấu hình.' : 'Đã xử lý. Kiểm tra các dòng cần đối chiếu.');
     } catch {
       setStatusMsg('Không đọc được dữ liệu. Hãy kiểm tra nguồn hoặc nhập Excel.');
@@ -163,6 +192,28 @@ export function StudentImportClient({ admin }: { admin: boolean }) {
             <button className="quiet" disabled={uploading} onClick={() => sync(true)}>
               Lưu kết nối
             </button>
+          </div>
+        )}
+        {connected && (
+          <div className="bar">
+            <button className="quiet" disabled={uploading} onClick={() => sync(false, true)}>
+              Kiểm tra hai tab
+            </button>
+            {tabs.map((t) => (
+              <strong key={t}>✓ {t}</strong>
+            ))}
+            {!parents && classes.length > 0 && (
+              <select
+                aria-label="Lọc lớp trên Google Sheets"
+                value={className}
+                onChange={(e) => setClass(e.target.value)}
+              >
+                <option value="">Tất cả các lớp</option>
+                {classes.map((c) => (
+                  <option key={c}>{c}</option>
+                ))}
+              </select>
+            )}
           </div>
         )}
         {connected && (

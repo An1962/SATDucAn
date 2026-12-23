@@ -5,7 +5,8 @@ import * as XLSX from 'xlsx';
 import { prisma } from '@/lib/db';
 import { requireRole } from '@/lib/auth';
 
-import { parseContact, normalized, matchContact } from '@/lib/roster';
+import { contactWorkbook } from '@/lib/contact-workbook';
+import { reconcileContacts, parseContact, normalized, matchContact } from '@/lib/roster';
 const key = 'contact-sheet';
 async function config() {
   const row = await prisma.systemSetting.findUnique({ where: { key } });
@@ -47,6 +48,7 @@ export async function POST(req: NextRequest) {
 
   try {
     let rows: Record<string, unknown>[] = [];
+    const conflicts = new Set<number>();
     let parents = false,
       automatic = false,
       remote = false;
@@ -71,6 +73,7 @@ export async function POST(req: NextRequest) {
           /^https:\/\/docs\.google\.com\/spreadsheets\/d\/([\w-]+)/,
         )?.[1];
         if (!id) return NextResponse.json({ error: 'Đường dẫn Google Sheet không hợp lệ.' }, { status: 400 });
+        await contactWorkbook(id);
         const value = JSON.stringify({ id, auto: body.auto === true });
         await prisma.systemSetting.upsert({ where: { key }, create: { key, value }, update: { value } });
         return NextResponse.json({ ok: true });
@@ -87,16 +90,27 @@ export async function POST(req: NextRequest) {
         }
         if (!settings.id)
           return NextResponse.json({ error: 'Admin cần liên kết Google Sheets trước.' }, { status: 400 });
-        const res = await fetch(
-          'https://docs.google.com/spreadsheets/d/' + settings.id + '/export?format=xlsx',
-          { cache: 'no-store', signal: AbortSignal.timeout(18000) },
-        );
-        if (!res.ok || res.headers.get('content-type')?.includes('text/html'))
-          return NextResponse.json(
-            { error: 'Máy chủ không đọc được Sheet. Hãy nhập tệp Excel.' },
-            { status: 400 },
-          );
-        rows = readRows(XLSX.read(await res.arrayBuffer(), { type: 'array' }), parents, true);
+        const sheets = await contactWorkbook(settings.id);
+        const pairs = reconcileContacts(sheets.students.rows, sheets.parents.rows);
+        pairs.forEach((p, i) => {
+          if (p.conflict) conflicts.add(i);
+        });
+        if (body.sync === 'check') {
+          const classes = [
+            ...new Set(sheets.students.rows.map((r) => parseContact(r).class_code).filter(Boolean)),
+          ];
+          return NextResponse.json({
+            tabs: [sheets.students.name, sheets.parents.name],
+            conflicts: conflicts.size,
+            classes,
+            auto: settings.auto,
+          });
+        }
+        rows = parents
+          ? pairs.map((p) => p.row)
+          : sheets.students.rows.filter(
+              (row) => !body.className || parseContact(row).class_code === body.className,
+            );
       } else rows = Array.isArray(body.rows) ? body.rows : [];
     }
 
@@ -144,6 +158,10 @@ export async function POST(req: NextRequest) {
       const classCode = parents || remote ? '' : raw.class_code;
       const rowNum = i + 2;
       const fail = (message: string) => errors.push({ row: rowNum, email, message });
+      if (parents && conflicts.has(i)) {
+        fail('Thông tin trùng hoặc xung đột giữa hai biểu mẫu. Cần đối chiếu.');
+        continue;
+      }
       const valid = (v: string) => /^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(v);
       if ((email && !valid(email)) || (!parents && !email) || (parentEmail && !valid(parentEmail))) {
         fail('Kiểm tra email học sinh và phụ huynh.');
@@ -266,6 +284,12 @@ export async function POST(req: NextRequest) {
     });
   } catch (err) {
     console.error('Import failed', err instanceof Error ? err.name : 'file');
-    return NextResponse.json({ error: 'Không thể xử lý file import học viên.' }, { status: 500 });
+    return NextResponse.json(
+      {
+        error:
+          'Không đọc được dữ liệu. Kiểm tra quyền đọc, tên hai tab và các cột email, số điện thoại hoặc nhập Excel.',
+      },
+      { status: 500 },
+    );
   }
 }

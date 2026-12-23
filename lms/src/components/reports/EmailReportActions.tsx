@@ -1,226 +1,224 @@
 'use client';
-
 import { useState } from 'react';
-
-interface EmailReportActionsProps {
-  classId: string;
-  assignmentIds?: string[];
-  comments?: Record<string, string>;
-  studentId?: string;
-  reportId?: string;
-  periodLabel?: string;
-  taComment?: string;
-}
-
+type Person = { id: string; fullName: string; email: string; parentEmail: string | null };
+type Result = {
+  studentId: string;
+  studentName: string;
+  parentEmail: string;
+  status: string;
+  errorMessage?: string;
+};
+export const labels: Record<string, string> = {
+  sent: 'SMTP đã nhận',
+  sending: 'Đang gửi',
+  failed: 'Gửi lỗi',
+  unknown: 'Chưa xác nhận',
+  changed: 'Dữ liệu đã đổi',
+  skipped_no_email: 'Thiếu email',
+  skipped_invalid_email: 'Sai email',
+  skipped_duplicate: 'Đã xử lý',
+  dry_run: 'Chưa gửi thật',
+};
 export function EmailReportActions({
   classId,
-  assignmentIds,
-  comments,
   studentId,
-  reportId,
-  periodLabel,
+  sessionId,
+  version,
   taComment,
-}: EmailReportActionsProps) {
-  const [previewHtml, setPreviewHtml] = useState<string | null>(null);
-  const [previewSubject, setPreviewSubject] = useState('');
-  const [batchResults, setBatchResults] = useState<Array<{
-    studentName: string;
-    parentEmail: string | null;
-    status: string;
-    errorMessage?: string;
-  }> | null>(null);
-  const [statusMsg, setStatusMsg] = useState('');
-  const [busy, setBusy] = useState(false);
-
-  async function handlePreview() {
-    setBusy(true);
-    setStatusMsg('');
-    try {
-      const res = await fetch('/api/reports/send', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          mode: 'preview',
-          classId,
-          assignmentIds,
-          comments,
-          studentId,
-          reportId,
-          periodLabel,
-          taComment,
-        }),
-      });
-      const data = await res.json();
-      if (res.ok) {
-        setPreviewSubject(data.subject || '');
-        setPreviewHtml(data.html || '');
-      } else {
-        setStatusMsg(data.error || 'Không thể xem trước email.');
-      }
-    } catch {
-      setStatusMsg('Không nhận được phản hồi. Kiểm tra lịch sử gửi trước khi thử lại.');
-    } finally {
-      setBusy(false);
-    }
+  periodLabel,
+  recipients,
+  onRefresh,
+}: {
+  classId: string;
+  studentId: string;
+  sessionId?: string;
+  version?: string;
+  taComment?: string;
+  periodLabel?: string;
+  recipients: Person[];
+  onRefresh?: () => void;
+}) {
+  const [selected, pick] = useState(recipients.filter((p) => p.parentEmail).map((p) => p.id)),
+    [preview, view] = useState<{ subject: string; html: string }>(),
+    [results, list] = useState<Result[]>([]),
+    [msg, say] = useState(''),
+    [busy, wait] = useState(false);
+  const chosen = recipients.filter((p) => selected.includes(p.id));
+  async function request(mode: string, extra: object = {}) {
+    const res = await fetch('/api/reports/send', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        classId,
+        studentId,
+        periodLabel,
+        sessionId,
+        version,
+        mode,
+        taComment: mode === 'batch' ? undefined : taComment,
+        ...extra,
+      }),
+    });
+    const data = await res.json();
+    if (!res.ok) throw Error(data.error || 'Không xử lý được yêu cầu.');
+    return data;
   }
-
-  async function handleTestSend() {
-    const testEmail = prompt('Nhập email nhận thử báo cáo:', '');
-    if (!testEmail) return;
-    setBusy(true);
-    setStatusMsg('');
+  async function run(mode: string, people = chosen) {
+    const testEmail = mode === 'test' ? prompt('Nhập một email nhận thử báo cáo')?.trim() : undefined;
+    if (mode === 'test' && !testEmail) return;
+    if (
+      mode === 'batch' &&
+      !confirm(
+        'Gửi báo cáo ' +
+          periodLabel +
+          ' cho ' +
+          people.length +
+          ' học sinh đã chọn? Mỗi phụ huynh nhận một thư riêng.' +
+          (sessionId ? '' : ' Nhận xét cá nhân chỉ áp dụng cho bản xem trước, gửi thử và xuất link riêng.'),
+      )
+    )
+      return;
+    wait(true);
+    say('');
     try {
-      const res = await fetch('/api/reports/send', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          mode: 'test',
-          classId,
-          assignmentIds,
-          comments,
-          studentId,
-          reportId,
-          periodLabel,
-          taComment,
-          testEmail,
-        }),
-      });
-      const data = await res.json();
-      if (res.ok) {
-        setStatusMsg(
-          data.status === 'dry_run'
-            ? `Đã chạy DRY_RUN tới ${testEmail} (chưa cấu hình SMTP trong .env).`
-            : data.status === 'sent'
-              ? `Đã gửi email thành công tới ${testEmail}!`
-              : `Gửi thất bại: ${data.errorMessage || 'SMTP error'}`,
+      if (mode === 'batch') {
+        list([]);
+        const output: Result[] = [];
+        for (let i = 0; i < people.length; i += 3) {
+          const part = people.slice(i, i + 3);
+          const data = await request(mode, {
+            studentIds: part.map((p) => p.id),
+            recipients: Object.fromEntries(part.map((p) => [p.id, p.parentEmail])),
+          });
+          output.push(...data.results);
+          list([...output]);
+          say('Đã xử lý ' + output.length + '/' + people.length + ' học viên.');
+        }
+        say(
+          'Hoàn tất ' +
+            output.length +
+            ' học viên · ' +
+            Object.keys(labels)
+              .flatMap((k) => {
+                const count = output.filter((r) => r.status === k).length;
+                return count ? [labels[k] + ' ' + count] : [];
+              })
+              .join(' · '),
         );
+        onRefresh?.();
       } else {
-        setStatusMsg(data.error || 'Lỗi gửi thử.');
+        const data = await request(mode, { testEmail });
+        if (mode === 'preview') view(data);
+        else if (mode === 'verify') say(data.message);
+        else {
+          say(
+            data.status === 'dry_run'
+              ? 'Đã chạy DRY_RUN. Không có thư nào được gửi.'
+              : data.status === 'sent'
+                ? 'SMTP đã nhận thư thử tới ' + testEmail
+                : data.errorMessage || 'Chưa xác nhận được thư thử.',
+          );
+          onRefresh?.();
+        }
       }
-    } catch {
-      setStatusMsg('Không nhận được phản hồi. Kiểm tra lịch sử gửi trước khi thử lại.');
+    } catch (err) {
+      say((err instanceof Error ? err.message + ' ' : '') + 'Kiểm tra nhật ký gửi trước khi thử lại.');
     } finally {
-      setBusy(false);
+      wait(false);
     }
   }
-
-  async function handleBatchSend() {
-    if (!confirm('Tự động sinh báo cáo và gửi email cho toàn bộ phụ huynh trong lớp?')) return;
-    setBusy(true);
-    setStatusMsg('');
-    try {
-      const roster = await fetch('/api/classes');
-      if (!roster.ok) throw Error();
-      const ids: string[] =
-        (await roster.json()).classes
-          .find((c: { id: string }) => c.id === classId)
-          ?.members.filter((m: { memberRole: string }) => m.memberRole === 'student')
-          .map((m: { userId: string }) => m.userId) || [];
-      setBatchResults([]);
-      if (!ids.length) {
-        setStatusMsg('Lớp chưa có học sinh.');
-        return;
-      }
-      for (let i = 0; i < ids.length; i += 5) {
-        const studentIds = ids.slice(i, i + 5);
-        const res = await fetch('/api/reports/send', {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({
-            mode: 'batch',
-            classId,
-            assignmentIds,
-            periodLabel,
-            taComment,
-            studentIds,
-            comments: comments ? Object.fromEntries(studentIds.map((id) => [id, comments[id]])) : undefined,
-          }),
-        });
-        if (!res.ok) throw Error();
-        const data = await res.json();
-        setBatchResults((prev) => [...(prev || []), ...data.results]);
-        setStatusMsg('Đã xử lý ' + Math.min(i + 5, ids.length) + '/' + ids.length + ' học sinh.');
-      }
-    } catch {
-      setStatusMsg('Không nhận được phản hồi. Kiểm tra lịch sử gửi trước khi thử lại.');
-    } finally {
-      setBusy(false);
-    }
-  }
-
+  const failed = recipients.filter((p) => results.some((r) => r.studentId === p.id && r.status === 'failed'));
   return (
-    <div className="space-y-3">
-      <div className="flex flex-wrap items-center gap-2">
-        <button
-          type="button"
-          disabled={busy || !classId}
-          onClick={handlePreview}
-          className="px-3.5 py-2 rounded-lg bg-white border border-slate-300 hover:bg-slate-100 text-slate-800 font-bold text-xs cursor-pointer disabled:opacity-50"
-        >
+    <fieldset disabled={busy} className="space-y-3 min-w-0 w-full">
+      <details className="border rounded-lg p-3">
+        <summary className="cursor-pointer font-semibold">
+          Chọn người nhận · {chosen.length}/{recipients.length} học sinh
+        </summary>
+        <div className="bar my-2">
+          <button
+            className="quiet"
+            type="button"
+            onClick={() => pick(recipients.filter((p) => p.parentEmail).map((p) => p.id))}
+          >
+            Chọn tất cả có email
+          </button>
+          <button className="quiet" type="button" onClick={() => pick([])}>
+            Bỏ chọn
+          </button>
+        </div>
+        <div className="max-h-64 overflow-auto">
+          {recipients.map((p) => (
+            <label className="block py-1 break-words" key={p.id}>
+              <input
+                type="checkbox"
+                disabled={!p.parentEmail}
+                checked={selected.includes(p.id)}
+                onChange={(e) =>
+                  pick(e.target.checked ? [...selected, p.id] : selected.filter((id) => id !== p.id))
+                }
+              />{' '}
+              {p.fullName} · {p.email} → {p.parentEmail || 'Thiếu email phụ huynh'}
+            </label>
+          ))}
+        </div>
+      </details>
+      <div className="bar">
+        <button type="button" className="quiet" onClick={() => run('verify')}>
+          Kiểm tra SMTP / Brevo
+        </button>
+        <button type="button" disabled={!studentId} className="quiet" onClick={() => run('preview')}>
           Xem trước Email
         </button>
-        <button
-          type="button"
-          disabled={busy || !classId}
-          onClick={handleTestSend}
-          className="px-3.5 py-2 rounded-lg bg-blue-50 border border-blue-200 hover:bg-blue-100 text-[#0F5286] font-bold text-xs cursor-pointer disabled:opacity-50"
-        >
+        <button type="button" disabled={!studentId} className="quiet" onClick={() => run('test')}>
           Gửi thử
         </button>
         <button
           type="button"
-          disabled={busy || !classId}
-          onClick={handleBatchSend}
-          className="px-3.5 py-2 rounded-lg bg-[#0F5286] hover:bg-[#004488] text-[#FFD700] font-black text-xs cursor-pointer disabled:opacity-50"
+          className="action"
+          disabled={!chosen.length || !periodLabel?.trim()}
+          onClick={() => run('batch')}
         >
-          Gửi báo cáo hàng loạt cho cả lớp
+          Gửi báo cáo hàng loạt ({chosen.length})
         </button>
+        {failed.length > 0 && (
+          <button type="button" className="quiet" onClick={() => run('batch', failed)}>
+            Gửi lại {failed.length} thư lỗi
+          </button>
+        )}
       </div>
-
-      {statusMsg && (
-        <div className="px-3.5 py-2 rounded-lg bg-amber-50 border border-amber-200 text-amber-900 text-xs font-semibold">
-          {statusMsg}
-        </div>
+      {(msg || busy) && (
+        <p role="status" className="bg-sky-50 rounded-lg p-3">
+          {msg || 'Đang xử lý…'}
+        </p>
       )}
-
-      {batchResults && (
-        <div className="p-3 rounded-lg bg-slate-50 border border-slate-200 space-y-1.5 text-xs">
-          <div className="font-bold text-slate-800">Kết quả gửi email hàng loạt:</div>
-          {batchResults.map((r, i) => (
-            <div
-              key={i}
-              className="flex items-center justify-between bg-white px-2.5 py-1.5 rounded border border-slate-200"
-            >
-              <span>
-                <b>{r.studentName}</b> ({r.parentEmail || 'Chưa có parent_email'})
-              </span>
-              <span className="font-mono font-bold uppercase text-[#0F5286]">{r.status}</span>
+      {results.length > 0 && (
+        <div className="max-h-80 overflow-auto">
+          {results.map((r) => (
+            <div className="bar border-b py-2" key={r.studentId}>
+              <b>{r.studentName}</b> {r.parentEmail}
+              <strong>{labels[r.status]}</strong> {r.status === 'dry_run' && <code>dry_run</code>}{' '}
+              {r.errorMessage}
             </div>
           ))}
         </div>
       )}
-
-      {previewHtml && (
-        <div className="fixed inset-0 z-50 bg-black/50 flex items-center justify-center p-4">
-          <div className="bg-white rounded-2xl shadow-2xl max-w-2xl w-full overflow-hidden flex flex-col max-h-[90vh]">
-            <div className="px-5 py-3 bg-[#0F5286] text-white flex items-center justify-between">
-              <div className="text-xs font-bold truncate pr-4">Subject: {previewSubject}</div>
-              <button
-                type="button"
-                onClick={() => setPreviewHtml(null)}
-                className="px-2.5 py-1 rounded bg-white/15 hover:bg-white/25 text-xs font-bold cursor-pointer"
-              >
+      {preview && (
+        <div
+          role="dialog"
+          aria-modal="true"
+          className="fixed inset-0 z-50 grid place-items-center bg-black/50 p-4"
+        >
+          <div className="bg-white max-w-2xl w-full rounded-xl overflow-hidden">
+            <div className="bar justify-between p-4 bg-[#003366] text-white">
+              <strong>{preview.subject}</strong>
+              <button className="quiet" type="button" onClick={() => view(undefined)}>
                 Đóng
               </button>
             </div>
-            <iframe
-              srcDoc={previewHtml}
-              title="Email Preview"
-              className="w-full h-[70vh] border-0 bg-slate-100"
-            />
+            <iframe title="Email Preview" sandbox="" className="w-full h-[70vh]" srcDoc={preview.html} />
           </div>
         </div>
       )}
-    </div>
+    </fieldset>
   );
 }

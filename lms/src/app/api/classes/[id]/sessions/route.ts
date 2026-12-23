@@ -1,15 +1,33 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { prisma } from '@/lib/db';
-import { requireAuth, requireRole } from '@/lib/auth';
+import { requireRole } from '@/lib/auth';
 
-export async function GET(
-  _req: NextRequest,
-  context: { params: Promise<{ id: string }> },
-) {
-  const auth = await requireAuth();
+export async function GET(_req: NextRequest, context: { params: Promise<{ id: string }> }) {
+  const auth = await requireRole(['admin', 'ta']);
   if (auth.error) return auth.error;
 
   const { id: classId } = await context.params;
+  if (_req.nextUrl.searchParams.has('graded')) {
+    const sessions = await prisma.studySession.findMany({
+      where: { classId },
+      select: { id: true, topic: true, sessionDate: true },
+      orderBy: { sessionDate: 'desc' },
+    });
+    const saved = await prisma.systemSetting.findMany({
+      where: { key: { in: sessions.map((s) => 'grading/' + s.id) } },
+    });
+    const byKey = new Map(saved.map((r) => [r.key, r]));
+    return NextResponse.json({
+      sessions: sessions.flatMap((s) => {
+        const h = byKey.get('grading/' + s.id);
+        if (!h) return [];
+        const data = JSON.parse(h.value);
+        return data.cells && data.feedback
+          ? [{ ...s, version: h.updatedAt, students: Object.keys(data.feedback) }]
+          : [];
+      }),
+    });
+  }
   const sessions = await prisma.studySession.findMany({
     where: { classId },
     include: {
@@ -25,10 +43,7 @@ export async function GET(
   return NextResponse.json({ sessions });
 }
 
-export async function POST(
-  req: NextRequest,
-  context: { params: Promise<{ id: string }> },
-) {
+export async function POST(req: NextRequest, context: { params: Promise<{ id: string }> }) {
   const auth = await requireRole(['admin', 'ta']);
   if (auth.error) return auth.error;
 
@@ -48,9 +63,7 @@ export async function POST(
         records: {
           create: records.map((r: { studentId: string; status?: string; note?: string }) => ({
             studentId: String(r.studentId),
-            status: ['present', 'late', 'absent_excused', 'absent_unexcused'].includes(
-              String(r.status),
-            )
+            status: ['present', 'late', 'absent_excused', 'absent_unexcused'].includes(String(r.status))
               ? String(r.status)
               : 'present',
             note: r.note ? String(r.note) : null,

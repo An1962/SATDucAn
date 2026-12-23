@@ -1,6 +1,7 @@
 'use client';
 
 import { useEffect, useState } from 'react';
+import { scoreText, isComplete } from '@/lib/sat/marks';
 import { useRouter } from 'next/navigation';
 import { EmailReportActions } from '@/components/reports/EmailReportActions';
 
@@ -48,8 +49,13 @@ export function GradebookClient({ classId }: { classId: string }) {
   const [columns, setAssignments] = useState<AssignmentCol[]>([]);
   const [picked, select] = useState<string[]>([]);
   const [comments, note] = useState<Record<string, string>>({});
-  const [history, archive] = useState<{ topic: string; date: string; rows: Record<string, string>[] }[]>([]);
+  const [historyCount, archive] = useState(0);
   const assignments = columns.filter((c) => picked.includes(c.id));
+  const [version, stamp] = useState<string | null>(null),
+    [dirty, mark] = useState(false),
+    [frozen, freeze] = useState(false),
+    [refreshScores, refresh] = useState(false),
+    [filter, search] = useState('');
   const [preview, view] = useState('');
   const [attendanceDraft, setAttendanceDraft] = useState<Record<string, { status: string; note: string }>>(
     {},
@@ -64,8 +70,8 @@ export function GradebookClient({ classId }: { classId: string }) {
       .then((d) => setClasses(d.classes || []));
   }, []);
 
-  async function loadGradebook(sessionParam?: string, keepDraft = false) {
-    const qs = sessionParam && sessionParam !== 'new' ? `?sessionId=${sessionParam}` : '';
+  async function loadGradebook(sessionParam?: string, live = false) {
+    const qs = sessionParam ? '?sessionId=' + sessionParam + (live ? '&live=1' : '') : '';
     const res = await fetch(`/api/classes/${classId}/gradebook${qs}`);
     if (!res.ok) throw new Error('Không tải được bảng điểm.');
     const data = await res.json();
@@ -73,42 +79,40 @@ export function GradebookClient({ classId }: { classId: string }) {
     setSessions(data.sessions || []);
     setStudents(data.students || []);
     setAssignments(data.assignments || []);
-    archive(data.history || []);
+    archive(data.historyCount || 0);
     const saved = data.savedSession ? JSON.parse(data.savedSession) : null;
     select(
       saved?.ids ?? data.assignments.filter((a: AssignmentCol) => a.assigned).map((a: AssignmentCol) => a.id),
     );
     note(saved?.comments || {});
     view(data.students[0]?.id || '');
-    if (data.activeSessionId) {
-      setSelectedSessionId(data.activeSessionId);
-    }
+    setSelectedSessionId(data.activeSessionId || 'new');
+    setNewTopic(
+      data.sessions.find((s: SessionItem) => s.id === data.activeSessionId)?.topic ||
+        'Buổi học ' + new Date().toLocaleDateString('vi-VN'),
+    );
+    stamp(data.version);
+    freeze(!!saved?.frozen);
+    mark(live || !saved?.frozen);
+    refresh(live);
 
     const attInit: Record<string, { status: string; note: string }> = {};
     for (const s of data.students || []) {
       attInit[s.id] = data.attendanceMap?.[s.id] || { status: 'present', note: '' };
     }
     setAttendanceDraft(attInit);
-    if (!keepDraft) setScoresDraft(data.scoresMap || {});
-    else
-      setScoresDraft((prev) => {
-        const scores = data.scoresMap || {};
-        for (const student of data.students) {
-          for (const assignment of data.assignments) {
-            const draft = prev[student.id]?.[assignment.id];
-            if (draft?.dirty) scores[student.id][assignment.id] = draft;
-          }
-        }
-        return scores;
-      });
+    setScoresDraft(data.scoresMap || {});
   }
 
   useEffect(() => {
-    loadGradebook().catch((err) => setStatusMsg(err.message));
+    loadGradebook(new URLSearchParams(location.search).get('sessionId') || undefined).catch((err) =>
+      setStatusMsg(err.message),
+    );
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [classId]);
 
   function updateManualCell(studentId: string, assignmentId: string, patch: Partial<ScoreCell>) {
+    mark(true);
     setScoresDraft((prev) => {
       const cur = prev[studentId]?.[assignmentId] || {
         attemptId: null,
@@ -123,7 +127,20 @@ export function GradebookClient({ classId }: { classId: string }) {
         ...prev,
         [studentId]: {
           ...prev[studentId],
-          [assignmentId]: { ...cur, ...patch, dirty: true },
+          [assignmentId]: {
+            ...cur,
+            ...patch,
+            dirty: true,
+            status:
+              patch.status ??
+              (patch.manualScore != null
+                ? 'graded'
+                : patch.manualScore === null
+                  ? cur.attemptId && isComplete(cur.status)
+                    ? 'submitted'
+                    : 'missing'
+                  : cur.status),
+          },
         },
       };
     });
@@ -131,18 +148,10 @@ export function GradebookClient({ classId }: { classId: string }) {
 
   function result(s: string, a: AssignmentCol) {
     const c = scoresDraft[s]?.[a.id];
-    if (!c || (c.status === 'not_started' && c.manualScore == null) || c.status === 'in_progress')
-      return 'Chưa nộp';
-    return a.taskType === 'manual_task'
-      ? c.manualScore == null
-        ? 'Chờ chấm'
-        : c.manualScore === 0
-          ? 'Chưa nộp (0)'
-          : c.manualScore + '/10'
-      : (c.totalScore != null ? c.totalScore + '/800 · ' : '') + c.rawCorrect + '/' + c.rawTotal;
+    return c ? scoreText({ ...c, taskType: a.taskType }) : 'Chưa nộp';
   }
   function suggestion(s: string) {
-    const missing = assignments.filter((a) => result(s, a).startsWith('Chưa'));
+    const missing = assignments.filter((a) => !isComplete(scoresDraft[s]?.[a.id]?.status));
     const needs = assignments.filter((a) => {
       const c = scoresDraft[s]?.[a.id];
       return c && c.rawTotal > 0 && c.rawCorrect / c.rawTotal < 0.7;
@@ -159,32 +168,55 @@ export function GradebookClient({ classId }: { classId: string }) {
     );
   }
   const feedback = Object.fromEntries(students.map((s) => [s.id, comments[s.id] ?? suggestion(s.id)]));
-  const snapshot = students.flatMap((s) =>
-    (assignments.length ? assignments : [null]).map((a) => ({
-      'Học sinh': s.fullName,
-      Email: s.email,
-      'Điểm danh': attendanceDraft[s.id]?.status || 'present',
-      Bài: a?.title || '',
-      Khóa: a?.course || '',
-      Điểm: a ? result(s.id, a) : '',
-      'Góp ý bài': a ? scoresDraft[s.id]?.[a.id]?.taFeedback : '',
-      'Nhận xét': feedback[s.id],
-    })),
-  );
-  async function exportHistory() {
-    const x = await import('xlsx'),
-      book = x.utils.book_new();
-    x.utils.book_append_sheet(
-      book,
-      x.utils.json_to_sheet(
-        history
-          .slice()
-          .sort((a, b) => a.date.localeCompare(b.date))
-          .flatMap((h) => h.rows.map((r) => ({ Buổi: h.topic, 'Cập nhật': h.date, ...r }))),
-      ),
-      'Lịch sử',
+  const makeSnapshot = () =>
+    students.flatMap((s) =>
+      (assignments.length ? assignments : [null]).map((a, index) => ({
+        'Học sinh': s.fullName,
+        Email: s.email,
+        'Điểm danh': (
+          {
+            present: 'Có mặt',
+            late: 'Đi muộn',
+            absent_excused: 'Nghỉ có phép',
+            absent_unexcused: 'Nghỉ không phép',
+          } as Record<string, string>
+        )[attendanceDraft[s.id]?.status || 'present'],
+        'Ghi chú': attendanceDraft[s.id]?.note || '',
+        Bài: a?.title || '',
+        Khóa: a?.course || '',
+        Điểm: a ? result(s.id, a) : '',
+        'Góp ý bài': a ? scoresDraft[s.id]?.[a.id]?.taFeedback : '',
+        'Nhận xét': index === 0 ? feedback[s.id] : '',
+      })),
     );
-    x.writeFile(book, 'Bang-diem-lop.xlsx');
+  async function exportHistory() {
+    try {
+      const res = await fetch('/api/classes/' + classId + '/gradebook?history=1');
+      if (!res.ok) throw Error();
+      const { history }: { history: { topic: string; date: string; rows: Record<string, string>[] }[] } =
+        await res.json();
+      const x = await import('xlsx'),
+        book = x.utils.book_new();
+      x.utils.book_append_sheet(
+        book,
+        x.utils.json_to_sheet(
+          history
+            .slice()
+            .sort((a, b) => a.date.localeCompare(b.date))
+            .flatMap((h) =>
+              h.rows.map((r) => ({
+                Buổi: h.topic,
+                'Ngày học': new Date(h.date).toLocaleDateString('vi-VN'),
+                ...r,
+              })),
+            ),
+        ),
+        'Lịch sử',
+      );
+      x.writeFile(book, 'Bang-diem-lop.xlsx');
+    } catch {
+      setStatusMsg('Không tải được lịch sử. Vui lòng thử lại.');
+    }
   }
   async function handleSaveAll() {
     setSaving(true);
@@ -199,6 +231,7 @@ export function GradebookClient({ classId }: { classId: string }) {
       const manualUpdates: Array<{
         studentId: string;
         assignmentId: string;
+        missing: boolean;
         attemptId: string | null;
         manualScore: number | null;
         taFeedback: string;
@@ -218,6 +251,7 @@ export function GradebookClient({ classId }: { classId: string }) {
               studentId: s.id,
               assignmentId: a.id,
               attemptId: cell.attemptId,
+              missing: cell.status === 'missing' || cell.status === 'not_started',
               manualScore: cell.manualScore,
               taFeedback: cell.taFeedback,
             });
@@ -230,7 +264,16 @@ export function GradebookClient({ classId }: { classId: string }) {
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
           sessionId: selectedSessionId,
-          snapshot,
+          version,
+          refreshScores,
+          feedback,
+          snapshot: makeSnapshot(),
+          attemptIds: Object.fromEntries(
+            students.map((s) => [
+              s.id,
+              Object.fromEntries(assignments.map((a) => [a.id, scoresDraft[s.id]?.[a.id]?.attemptId])),
+            ]),
+          ),
           comments,
           assignmentIds: picked,
           topic: newTopic,
@@ -268,7 +311,10 @@ export function GradebookClient({ classId }: { classId: string }) {
           <select
             disabled={saving}
             value={classId}
-            onChange={(e) => router.push(`/ta/gradebook/${e.target.value}`)}
+            onChange={(e) => {
+              if (!dirty || confirm('Rời bảng điểm khi chưa lưu?'))
+                router.push(`/ta/gradebook/${e.target.value}`);
+            }}
             className="px-3 py-2 border border-slate-300 rounded-lg text-sm bg-white font-semibold"
           >
             {classes.map((c) => (
@@ -297,21 +343,17 @@ export function GradebookClient({ classId }: { classId: string }) {
       {/* Session selector + Email actions */}
       <div className="bg-white p-4 rounded-xl border border-slate-200 shadow-sm flex flex-wrap items-center justify-between gap-4">
         <div className="flex flex-wrap items-center gap-2">
-          <span className="text-xs font-bold text-slate-600 uppercase">Buổi học:</span>
+          <span className="text-xs font-bold text-slate-600 uppercase">Buổi học</span>
           <select
             disabled={saving}
             value={selectedSessionId}
             onChange={(e) => {
-              if (e.target.value === 'new') {
-                setSelectedSessionId('new');
-                note({});
-                setAttendanceDraft({});
-              } else {
-                setSaving(true);
-                loadGradebook(e.target.value, true)
-                  .catch((err) => setStatusMsg(err.message))
-                  .finally(() => setSaving(false));
-              }
+              if (dirty && version && !confirm('Bỏ các thay đổi chưa lưu của buổi này?')) return;
+              setSaving(true);
+              setStatusMsg('');
+              loadGradebook(e.target.value)
+                .catch((err) => setStatusMsg(err.message))
+                .finally(() => setSaving(false));
             }}
             className="px-3 py-1.5 border border-slate-300 rounded-lg text-xs bg-white font-semibold"
           >
@@ -322,41 +364,119 @@ export function GradebookClient({ classId }: { classId: string }) {
               </option>
             ))}
           </select>
-          {selectedSessionId === 'new' && (
+          {
             <input
               value={newTopic}
-              onChange={(e) => setNewTopic(e.target.value)}
+              aria-label="Tên buổi học"
+              disabled={saving}
+              onChange={(e) => {
+                mark(true);
+                setNewTopic(e.target.value);
+              }}
               placeholder="Tên buổi học mới..."
               className="px-3 py-1.5 border border-slate-300 rounded-lg text-xs"
             />
-          )}
+          }
         </div>
 
-        <button className="quiet" disabled={!history.length} onClick={exportHistory}>
-          Xuất lịch sử toàn khóa ({history.length} buổi)
+        <button className="quiet" disabled={!historyCount} onClick={exportHistory}>
+          Xuất lịch sử toàn khóa ({historyCount} buổi)
         </button>
       </div>
 
+      <div className="bar text-sm">
+        <b className={dirty ? 'text-amber-800' : 'text-emerald-800'}>
+          {dirty ? 'Chưa lưu buổi này' : 'Đang xem điểm đã lưu theo buổi'}
+        </b>
+        {frozen && (
+          <button
+            className="quiet"
+            disabled={saving}
+            onClick={() => {
+              if (
+                !confirm('Tải điểm mới nhất thay cho điểm đang hiển thị? Chỉ cập nhật lịch sử khi bấm Lưu.')
+              )
+                return;
+              setSaving(true);
+              loadGradebook(selectedSessionId, true)
+                .catch((err) => setStatusMsg(err.message))
+                .finally(() => setSaving(false));
+            }}
+          >
+            Lấy kết quả mới nhất
+          </button>
+        )}
+        <button
+          className="quiet"
+          disabled={saving}
+          onClick={() => {
+            mark(true);
+            setAttendanceDraft(
+              Object.fromEntries(
+                students.map((s) => [s.id, { status: 'present', note: attendanceDraft[s.id]?.note || '' }]),
+              ),
+            );
+          }}
+        >
+          Đánh dấu cả lớp có mặt
+        </button>
+        <span>
+          {students.filter((s) => (attendanceDraft[s.id]?.status || 'present').startsWith('absent')).length}{' '}
+          vắng · {students.filter((s) => attendanceDraft[s.id]?.status === 'late').length} đi muộn ·{' '}
+          {students.filter((s) => !s.parentEmail).length} thiếu email PH
+        </span>
+      </div>
       <details className="panel">
         <summary>Chọn bài cần chấm · {assignments.length} bài</summary>
+        <div className="bar mt-2">
+          <input
+            placeholder="Lọc bài hoặc khóa học"
+            value={filter}
+            onChange={(e) => search(e.target.value)}
+          />
+          <button
+            className="quiet"
+            disabled={saving}
+            onClick={() => {
+              mark(true);
+              select(columns.filter((c) => c.assigned).map((c) => c.id));
+            }}
+          >
+            Chọn bài đã giao
+          </button>
+          <button
+            className="quiet"
+            disabled={saving}
+            onClick={() => {
+              mark(true);
+              select([]);
+            }}
+          >
+            Bỏ chọn hết
+          </button>
+        </div>
         <div className="grid md:grid-cols-2 gap-2 my-3">
-          {columns.map((c) => (
-            <label key={c.id}>
-              <input
-                type="checkbox"
-                checked={picked.includes(c.id)}
-                onChange={(e) =>
-                  select(e.target.checked ? [...picked, c.id] : picked.filter((x) => x !== c.id))
-                }
-              />{' '}
-              {c.course} · {c.title}
-            </label>
-          ))}
+          {columns
+            .filter((c) => (c.course + ' ' + c.title).toLowerCase().includes(filter.toLowerCase()))
+            .map((c) => (
+              <label key={c.id}>
+                <input
+                  type="checkbox"
+                  disabled={saving}
+                  checked={picked.includes(c.id)}
+                  onChangeCapture={() => mark(true)}
+                  onChange={(e) =>
+                    select(e.target.checked ? [...picked, c.id] : picked.filter((x) => x !== c.id))
+                  }
+                />{' '}
+                {c.course} · {c.title}
+              </label>
+            ))}
         </div>
       </details>
       {/* Matrix Table */}
       <div className="bg-white rounded-xl border border-slate-200 shadow-sm overflow-x-auto">
-        <fieldset disabled={saving}>
+        <fieldset disabled={saving} onChangeCapture={() => mark(true)}>
           <table className="w-full text-xs text-left border-collapse">
             <thead>
               <tr className="bg-[#003366] text-white">
@@ -388,7 +508,9 @@ export function GradebookClient({ classId }: { classId: string }) {
                   <td className="p-3 border-t border-r border-slate-200 sticky left-0 bg-inherit font-bold text-slate-900">
                     {stu.fullName}
                     <div className="text-[11px] font-normal text-slate-400">
-                      {stu.parentEmail || stu.email}
+                      {stu.email}
+                      <br />
+                      {stu.parentEmail || 'Thiếu email PH'}
                     </div>
                   </td>
 
@@ -460,8 +582,15 @@ export function GradebookClient({ classId }: { classId: string }) {
                             <button
                               key={score}
                               type="button"
-                              aria-pressed={cell?.manualScore === score}
-                              onClick={() => updateManualCell(stu.id, a.id, { manualScore: score })}
+                              aria-pressed={
+                                cell?.manualScore === score && (score !== 0 || cell.status === 'missing')
+                              }
+                              onClick={() =>
+                                updateManualCell(stu.id, a.id, {
+                                  manualScore: score,
+                                  status: score === 0 ? 'missing' : 'graded',
+                                })
+                              }
                               className="px-2 py-1 rounded border font-bold whitespace-nowrap aria-pressed:bg-blue-900 aria-pressed:text-white"
                             >
                               {score === 10 ? 'Đã nộp (10)' : 'Chưa nộp (0)'}
@@ -498,7 +627,12 @@ export function GradebookClient({ classId }: { classId: string }) {
         </fieldset>
       </div>
       <section className="panel space-y-3">
-        <h2 className="font-bold">Nhận xét và báo cáo phụ huynh</h2>
+        <div className="bar justify-between">
+          <h2 className="font-bold">Nhận xét và báo cáo phụ huynh</h2>
+          <a className="quiet" href={'/ta/reports?classId=' + classId}>
+            Nhật ký gửi của lớp →
+          </a>
+        </div>
         <p>
           Lưu bảng điểm trước khi gửi để báo cáo dùng điểm và chuyên cần mới nhất. Chọn lại buổi để sửa lịch
           sử.
@@ -510,6 +644,8 @@ export function GradebookClient({ classId }: { classId: string }) {
               <small className="block break-all">{s.email}</small>
             </label>
             <textarea
+              disabled={saving}
+              onChangeCapture={() => mark(true)}
               className="border rounded-lg p-2 flex-1 min-w-56"
               aria-label={'Nhận xét ' + s.email}
               value={feedback[s.id]}
@@ -518,6 +654,7 @@ export function GradebookClient({ classId }: { classId: string }) {
             <button
               className="quiet"
               onClick={() => {
+                mark(true);
                 const next = { ...comments };
                 delete next[s.id];
                 note(next);
@@ -536,14 +673,21 @@ export function GradebookClient({ classId }: { classId: string }) {
                 </option>
               ))}
             </select>
-            <EmailReportActions
-              key={preview}
-              classId={classId}
-              assignmentIds={picked}
-              comments={feedback}
-              studentId={preview}
-              periodLabel={sessions.find((s) => s.id === selectedSessionId)?.topic || newTopic}
-            />
+            {saving || dirty || !version ? (
+              <p role="status" className="text-amber-800">
+                Lưu buổi học để xem trước và gửi đúng kết quả.
+              </p>
+            ) : (
+              <EmailReportActions
+                key={selectedSessionId + version}
+                sessionId={selectedSessionId}
+                version={version}
+                recipients={students}
+                classId={classId}
+                studentId={preview}
+                periodLabel={newTopic}
+              />
+            )}
           </>
         )}
       </section>

@@ -31,28 +31,14 @@ interface ExamItem {
   section: string;
 }
 
-interface AssignmentItem {
-  id: string;
-  title: string;
-  taskType: string;
-  dueAt: string | null;
-  class: { id: string; name: string };
-  exam: { id: string; title: string } | null;
-  attempts: Array<{
-    id: string;
-    status: string;
-    rawCorrect: number;
-    rawTotal: number;
-    manualScore: number | null;
-    taFeedback: string | null;
-    student: { id: string; fullName: string; email: string };
-  }>;
-}
-
 export function AdminClassesClient() {
   const [classes, setClasses] = useState<ClassItem[]>([]);
   const [exams, setExams] = useState<ExamItem[]>([]);
-  const [assignments, setAssignments] = useState<AssignmentItem[]>([]);
+  const [revision, refreshPlan] = useState(0);
+  const [due, setDue] = useState(''),
+    [lock, setLock] = useState(true),
+    [auto, setAuto] = useState(true),
+    [posting, post] = useState(false);
   const [statusMsg, setStatusMsg] = useState('');
 
   // Create class form
@@ -69,32 +55,27 @@ export function AdminClassesClient() {
   const [parentPhone, setParentPhone] = useState('');
 
   // Assign homework form
-  const [assignClassId, setAssignClassId] = useState('');
+
   const [assignTitle, setAssignTitle] = useState('');
   const [taskType, setTaskType] = useState<'webtest' | 'manual_task'>('webtest');
   const [assignExamId, setAssignExamId] = useState('');
   const [instructions, setInstructions] = useState('');
 
   async function refreshAll() {
-    const [cRes, eRes, aRes] = await Promise.all([
-      fetch('/api/classes'),
-      fetch('/api/exams'),
-      fetch('/api/assignments'),
-    ]);
+    const [cRes, eRes] = await Promise.all([fetch('/api/classes'), fetch('/api/exams')]);
     if (cRes.ok) {
       const cData = await cRes.json();
       setClasses(cData.classes || []);
       if (!selectedClassId && cData.classes?.length) setSelectedClassId(cData.classes[0].id);
-      if (!assignClassId && cData.classes?.length) setAssignClassId(cData.classes[0].id);
     }
     if (eRes.ok) {
       const eData = await eRes.json();
-      setExams(eData.exams || []);
-      if (!assignExamId && eData.exams?.length) setAssignExamId(eData.exams[0].id);
-    }
-    if (aRes.ok) {
-      const aData = await aRes.json();
-      setAssignments(aData.assignments || []);
+      const list = eData.exams.filter(
+        (e: { isPublished: boolean; modules: { moduleIndex: number; _count: { questions: number } }[] }) =>
+          e.isPublished && e.modules.some((m) => m.moduleIndex === 1 && m._count.questions > 0),
+      );
+      setExams(list);
+      setAssignExamId((prev) => (list.some((e: ExamItem) => e.id === prev) ? prev : list[0]?.id || ''));
     }
   }
 
@@ -114,6 +95,7 @@ export function AdminClassesClient() {
     if (res.ok) {
       setClassName('');
       setScheduleText('');
+      setSelectedClassId(data.class.id);
       setStatusMsg('Đã tạo lớp học mới.');
       refreshAll();
     } else {
@@ -153,48 +135,40 @@ export function AdminClassesClient() {
 
   async function handleCreateAssignment(e: React.FormEvent) {
     e.preventDefault();
-    const res = await fetch('/api/assignments', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({
-        classId: assignClassId,
-        title: assignTitle,
-        taskType,
-        examId: taskType === 'webtest' ? assignExamId : null,
-        instructions,
-        answerPolicy: 'immediate',
-      }),
-    });
-    const data = await res.json();
-    if (res.ok) {
-      setAssignTitle('');
-      setInstructions('');
-      setStatusMsg('Đã giao bài thành công.');
-      refreshAll();
-    } else {
-      setStatusMsg(data.error || 'Lỗi giao bài.');
+    post(true);
+    try {
+      const res = await fetch('/api/assignments', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          classId: selectedClassId,
+          dueAt: due ? new Date(due).toISOString() : null,
+          lockAfter: lock,
+          autoFullScoreOnSubmit: auto,
+          title: assignTitle,
+          taskType,
+          examId: taskType === 'webtest' ? assignExamId : null,
+          instructions,
+          answerPolicy: 'immediate',
+        }),
+      });
+      const data = await res.json();
+      if (res.ok) {
+        setAssignTitle('');
+        setInstructions('');
+        refreshPlan((n) => n + 1);
+        setDue('');
+        setStatusMsg('Đã giao bài thành công.');
+        refreshAll();
+      } else {
+        setStatusMsg(data.error || 'Lỗi giao bài.');
+      }
+    } catch {
+      setStatusMsg('Chưa nhận được phản hồi. Kiểm tra danh sách bài trước khi giao lại.');
+    } finally {
+      post(false);
     }
   }
-
-  async function handleGradeManual(attemptId: string) {
-    const scoreStr = prompt('Nhập điểm bài thủ công (VD: 9.5):', '10');
-    if (scoreStr == null) return;
-    const feedback = prompt('Nhận xét của Trợ giảng:', 'Hoàn thành tốt!') ?? '';
-    const res = await fetch(`/api/attempts/${attemptId}`, {
-      method: 'PATCH',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({
-        action: 'grade_manual',
-        manualScore: Number(scoreStr),
-        taFeedback: feedback,
-      }),
-    });
-    if (res.ok) {
-      setStatusMsg('Đã chấm điểm bài manual_task.');
-      refreshAll();
-    }
-  }
-
   return (
     <div className="space-y-6">
       <div className="flex items-center justify-between">
@@ -217,7 +191,6 @@ export function AdminClassesClient() {
           value={selectedClassId}
           onChange={(e) => {
             setSelectedClassId(e.target.value);
-            setAssignClassId(e.target.value);
           }}
         >
           {classes.map((c) => (
@@ -230,7 +203,13 @@ export function AdminClassesClient() {
       {selectedClassId && (
         <ClassPlan
           id={selectedClassId}
-          key={selectedClassId + '-' + classes.find((c) => c.id === selectedClassId)?.members.length}
+          key={
+            revision +
+            '-' +
+            selectedClassId +
+            '-' +
+            classes.find((c) => c.id === selectedClassId)?.members.length
+          }
           refresh={refreshAll}
         />
       )}
@@ -340,8 +319,8 @@ export function AdminClassesClient() {
         >
           <h2 className="font-bold text-slate-800">3. Giao đề / BTVN</h2>
           <select
-            value={assignClassId}
-            onChange={(e) => setAssignClassId(e.target.value)}
+            value={selectedClassId}
+            onChange={(e) => setSelectedClassId(e.target.value)}
             className="w-full px-3 py-2 border border-slate-300 rounded-lg text-sm bg-white"
           >
             {classes.map((c) => (
@@ -386,7 +365,33 @@ export function AdminClassesClient() {
             placeholder="Hướng dẫn làm bài (tuỳ chọn)"
             className="w-full px-3 py-2 border border-slate-300 rounded-lg text-sm"
           />
-          <button className="w-full py-2 rounded-lg bg-amber-500 text-[#003366] font-black text-sm hover:bg-amber-400 cursor-pointer">
+          <label className="block text-sm">
+            Hạn nộp (tùy chọn)
+            <input
+              type="datetime-local"
+              className="control w-full"
+              value={due}
+              onChange={(e) => setDue(e.target.value)}
+            />
+          </label>
+          {due && (
+            <label className="block">
+              <input type="checkbox" checked={lock} onChange={(e) => setLock(e.target.checked)} /> Khóa khi
+              hết hạn
+            </label>
+          )}
+          {taskType === 'manual_task' ? (
+            <label className="block">
+              <input type="checkbox" checked={auto} onChange={(e) => setAuto(e.target.checked)} /> Tự chấm 10
+              khi nộp
+            </label>
+          ) : (
+            <p className="text-sm">Chỉ hiện đề đã công bố và có câu hỏi.</p>
+          )}
+          <button
+            disabled={posting || !selectedClassId || (taskType === 'webtest' && !assignExamId)}
+            className="w-full py-2 rounded-lg bg-amber-500 text-[#003366] font-black text-sm hover:bg-amber-400 cursor-pointer"
+          >
             Giao bài ngay
           </button>
         </form>
@@ -427,61 +432,6 @@ export function AdminClassesClient() {
                   </div>
                 ))}
               </div>
-            </div>
-          ))}
-        </div>
-      </div>
-
-      {/* Assignments & Submissions */}
-      <div className="bg-white rounded-xl border border-slate-200 shadow-sm p-5">
-        <h2 className="font-bold text-slate-800 mb-3">Bài đã giao & Kết quả nộp ({assignments.length})</h2>
-        <div className="space-y-3">
-          {assignments.map((a) => (
-            <div key={a.id} className="p-4 rounded-lg border border-slate-200">
-              <div className="flex flex-wrap items-center justify-between gap-2">
-                <div>
-                  <span className="text-xs font-bold uppercase px-2 py-0.5 rounded bg-slate-100 text-slate-700 mr-2">
-                    {a.taskType}
-                  </span>
-                  <span className="font-bold text-slate-900">{a.title}</span>
-                  <span className="text-xs text-slate-500 ml-2">— Lớp: {a.class.name}</span>
-                </div>
-                <span className="text-xs text-slate-500">{a.attempts.length} lượt làm</span>
-              </div>
-
-              {a.attempts.length > 0 && (
-                <div className="mt-3 space-y-1.5">
-                  {a.attempts.map((att) => (
-                    <div
-                      key={att.id}
-                      className="flex items-center justify-between text-xs bg-slate-50 px-3 py-2 rounded border border-slate-200"
-                    >
-                      <span>
-                        <b>{att.student.fullName}</b> — Trạng thái: <code>{att.status}</code>
-                      </span>
-                      <div className="flex items-center gap-3">
-                        {a.taskType === 'webtest' ? (
-                          <span className="font-bold text-[#003366]">
-                            {att.rawCorrect}/{att.rawTotal} đúng
-                          </span>
-                        ) : (
-                          <>
-                            <span className="font-bold text-emerald-700">
-                              {att.manualScore != null ? `Điểm: ${att.manualScore}` : 'Chưa chấm'}
-                            </span>
-                            <button
-                              onClick={() => handleGradeManual(att.id)}
-                              className="px-2.5 py-1 rounded bg-[#003366] text-white font-bold cursor-pointer"
-                            >
-                              Chấm điểm
-                            </button>
-                          </>
-                        )}
-                      </div>
-                    </div>
-                  ))}
-                </div>
-              )}
             </div>
           ))}
         </div>

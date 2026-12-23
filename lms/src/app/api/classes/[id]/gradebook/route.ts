@@ -1,3 +1,6 @@
+import { randomUUID } from 'node:crypto';
+import type { Prisma } from '@prisma/client';
+import { emptyMark, type Book } from '@/lib/sat/marks';
 import { NextRequest, NextResponse } from 'next/server';
 import { prisma } from '@/lib/db';
 import { requireRole } from '@/lib/auth';
@@ -9,6 +12,23 @@ export async function GET(req: NextRequest, context: { params: Promise<{ id: str
   const { id: classId } = await context.params;
   const sessionIdParam = req.nextUrl.searchParams.get('sessionId');
 
+  if (req.nextUrl.searchParams.has('history')) {
+    const sessions = await prisma.studySession.findMany({
+      where: { classId },
+      orderBy: { sessionDate: 'asc' },
+      select: { id: true, topic: true, sessionDate: true },
+    });
+    const records = await prisma.systemSetting.findMany({
+      where: { key: { in: sessions.map((s) => 'grading/' + s.id) } },
+    });
+    const byKey = new Map(records.map((r) => [r.key, r.value]));
+    return NextResponse.json({
+      history: sessions.flatMap((s) => {
+        const raw = byKey.get('grading/' + s.id);
+        return raw ? [{ topic: s.topic, date: s.sessionDate, rows: JSON.parse(raw).rows }] : [];
+      }),
+    });
+  }
   const cls = await prisma.class.findUnique({
     where: { id: classId },
     include: {
@@ -68,10 +88,16 @@ export async function GET(req: NextRequest, context: { params: Promise<{ id: str
     orderBy: { createdAt: 'asc' },
   });
   const activeSession =
-    (sessionIdParam && cls.studySessions.find((s) => s.id === sessionIdParam)) ||
-    cls.studySessions[0] ||
-    null;
+    sessionIdParam === 'new'
+      ? null
+      : (sessionIdParam && cls.studySessions.find((s) => s.id === sessionIdParam)) ||
+        cls.studySessions[0] ||
+        null;
 
+  const record = activeSession
+    ? await prisma.systemSetting.findUnique({ where: { key: 'grading/' + activeSession.id } })
+    : null;
+  const saved = record ? (JSON.parse(record.value) as Book) : null;
   const attendanceMap: Record<string, { status: string; note: string }> = {};
   if (activeSession) {
     for (const r of activeSession.records) {
@@ -103,25 +129,27 @@ export async function GET(req: NextRequest, context: { params: Promise<{ id: str
     }
     for (const m of cls.members) {
       const latest = latestByStudent.get(m.user.id);
-      scoresMap[m.user.id][a.id] = latest
-        ? {
-            attemptId: latest.id,
-            status: latest.status,
-            rawCorrect: latest.rawCorrect,
-            rawTotal: latest.rawTotal,
-            totalScore: latest.totalScore,
-            manualScore: latest.manualScore,
-            taFeedback: latest.taFeedback || '',
-          }
-        : {
-            attemptId: null,
-            status: 'not_started',
-            rawCorrect: 0,
-            rawTotal: 0,
-            totalScore: null,
-            manualScore: null,
-            taFeedback: '',
-          };
+      scoresMap[m.user.id][a.id] =
+        (req.nextUrl.searchParams.has('live') ? undefined : saved?.cells?.[m.user.id]?.[a.id]) ??
+        (latest
+          ? {
+              attemptId: latest.id,
+              status: latest.status,
+              rawCorrect: latest.rawCorrect,
+              rawTotal: latest.rawTotal,
+              totalScore: latest.totalScore,
+              manualScore: latest.manualScore,
+              taFeedback: latest.taFeedback || '',
+            }
+          : {
+              attemptId: null,
+              status: 'not_started',
+              rawCorrect: 0,
+              rawTotal: 0,
+              totalScore: null,
+              manualScore: null,
+              taFeedback: '',
+            });
     }
   }
 
@@ -132,15 +160,9 @@ export async function GET(req: NextRequest, context: { params: Promise<{ id: str
       courseLevel: cls.courseLevel,
       scheduleText: cls.scheduleText,
     },
-    history: (
-      await prisma.systemSetting.findMany({
-        where: { key: { in: cls.studySessions.map((s) => 'grading/' + s.id) } },
-      })
-    ).map((h) => ({
-      topic: cls.studySessions.find((s) => 'grading/' + s.id === h.key)?.topic,
-      rows: JSON.parse(h.value).rows,
-      date: h.updatedAt,
-    })),
+    historyCount: await prisma.systemSetting.count({
+      where: { key: { in: cls.studySessions.map((s) => 'grading/' + s.id) } },
+    }),
     sessions: cls.studySessions.map((s) => ({
       id: s.id,
       topic: s.topic,
@@ -155,11 +177,12 @@ export async function GET(req: NextRequest, context: { params: Promise<{ id: str
       title: a.title,
       taskType: a.taskType,
       autoFullScoreOnSubmit: a.autoFullScoreOnSubmit,
-      dueAt: a.dueAt,
+      dueAt: tasks.find((t) => t.assignmentId === a.id)?.deadline ?? a.dueAt,
     })),
     attendanceMap,
-    savedSession: activeSession
-      ? (await prisma.systemSetting.findUnique({ where: { key: 'grading/' + activeSession.id } }))?.value
+    version: record?.updatedAt ?? null,
+    savedSession: saved
+      ? JSON.stringify({ ids: saved.ids, comments: saved.comments, frozen: !!saved.cells })
       : null,
     scoresMap,
   });
@@ -206,26 +229,104 @@ export async function POST(req: NextRequest, context: { params: Promise<{ id: st
             })
           ).map((l) => l.assignmentId!),
         ];
+        const ids = Array.isArray(body.assignmentIds)
+          ? Array.from(new Set<string>(body.assignmentIds.map(String)))
+          : [];
+        if (
+          Array.isArray(body.snapshot) &&
+          (!attendanceEntries.length ||
+            attendanceEntries.length !== students.size ||
+            new Set(attendanceEntries.map((e: { studentId: string }) => e.studentId)).size !== students.size)
+        )
+          return false;
+        const savedBefore =
+          sessionId && sessionId !== 'new'
+            ? await tx.systemSetting.findUnique({ where: { key: 'grading/' + sessionId } })
+            : null;
+        if (body.version !== undefined && (savedBefore?.updatedAt.toISOString() ?? null) !== body.version)
+          return false;
+        const prior: Book | undefined =
+          savedBefore && !body.refreshScores ? JSON.parse(savedBefore.value) : undefined;
         const tasks = await tx.assignment.findMany({
-          where: { OR: [{ classId }, { id: { in: extra } }], taskType: 'manual_task' },
+          where: {
+            OR: [{ classId }, { id: { in: extra } }],
+            id: { in: [...ids, ...manualUpdates.map((u: { assignmentId: string }) => u.assignmentId)] },
+          },
           select: {
             id: true,
+            title: true,
+            taskType: true,
             attempts: {
-              where: { studentId: { in: members.map((m) => m.userId) } },
-              select: { id: true, studentId: true },
+              where: { studentId: { in: [...students] } },
+              select: {
+                id: true,
+                studentId: true,
+                status: true,
+                rawCorrect: true,
+                rawTotal: true,
+                totalScore: true,
+                submittedAt: true,
+                manualScore: true,
+                taFeedback: true,
+              },
               orderBy: [{ submittedAt: { sort: 'desc', nulls: 'last' } }, { startedAt: 'desc' }],
             },
           },
         });
+        const titles = Object.fromEntries(tasks.map((t) => [t.id, { title: t.title, taskType: t.taskType }]));
+        if (ids.some((id) => !Object.hasOwn(titles, id))) return false;
         const latest = new Map(
-          tasks.map((task) => [task.id, new Map(task.attempts.reverse().map((a) => [a.studentId, a.id]))]),
+          tasks.map((t) => [t.id, new Map(t.attempts.reverse().map((a) => [a.studentId, a]))]),
         );
+        const cells: Book['cells'] = {};
+        for (const student of students) {
+          cells[student] = {};
+          for (const id of ids) {
+            const a = latest.get(id)?.get(student);
+            const stored = prior?.cells?.[student]?.[id];
+            if (!stored && body.attemptIds && (body.attemptIds[student]?.[id] ?? null) !== (a?.id ?? null))
+              return false;
+            cells[student][id] =
+              stored ??
+              (a
+                ? {
+                    attemptId: a.id,
+                    status: a.status,
+                    rawCorrect: a.rawCorrect,
+                    rawTotal: a.rawTotal,
+                    totalScore: a.totalScore,
+                    manualScore: a.manualScore,
+                    taFeedback: a.taFeedback || '',
+                    submittedAt: a.submittedAt?.toISOString() ?? null,
+                  }
+                : { ...emptyMark });
+          }
+        }
+        const last = prior?.cells
+          ? await tx.studySession.findFirst({
+              where: { classId },
+              orderBy: { sessionDate: 'desc' },
+              select: { id: true },
+            })
+          : null;
         const seen = new Set<string>();
         for (const update of manualUpdates) {
           const attempts = latest.get(update?.assignmentId);
-          if (!attempts || !students.has(update.studentId)) return false;
+          if (
+            !attempts ||
+            titles[update.assignmentId]?.taskType !== 'manual_task' ||
+            !students.has(update.studentId)
+          )
+            return false;
           const key = JSON.stringify([update.assignmentId, update.studentId]);
-          if (seen.has(key) || (update.attemptId || undefined) !== attempts.get(update.studentId))
+          if (
+            seen.has(key) ||
+            (update.attemptId || null) !==
+              (cells[update.studentId]?.[update.assignmentId]?.attemptId ??
+                (prior?.cells?.[update.studentId]?.[update.assignmentId]
+                  ? null
+                  : (attempts.get(update.studentId)?.id ?? null)))
+          )
             return false;
           seen.add(key);
           const score = update.manualScore;
@@ -246,6 +347,7 @@ export async function POST(req: NextRequest, context: { params: Promise<{ id: st
             });
             sessionId = createdSession.id;
           } else {
+            if (body.topic) await tx.studySession.update({ where: { id: sessionId }, data: { topic } });
             await tx.attendanceRecord.deleteMany({
               where: {
                 sessionId,
@@ -267,63 +369,69 @@ export async function POST(req: NextRequest, context: { params: Promise<{ id: st
         }
 
         // 2. Batch manual_task grades & feedback (parallel updates + single createMany)
-        const toUpdate: Array<{ attemptId: string; manualScore: number | null; taFeedback: string | null }> =
-          [];
-        const toCreate: Array<{
-          assignmentId: string;
-          studentId: string;
-          taskType: string;
-          status: string;
-          submittedAt: Date;
-          manualScore: number | null;
-          taFeedback: string | null;
-        }> = [];
-
+        const toCreate: Prisma.AttemptCreateManyInput[] = [];
+        const updates: {
+          id: string;
+          data: { status: string; manualScore: number | null; taFeedback: string };
+        }[] = [];
         for (const upd of manualUpdates) {
-          const studentId = String(upd.studentId);
-          const assignmentId = String(upd.assignmentId);
+          const { studentId, assignmentId } = upd;
           const manualScore =
-            upd.manualScore == null || upd.manualScore === ''
-              ? null
-              : Math.max(0, Math.min(10, Number(upd.manualScore)));
-          const taFeedback = upd.taFeedback != null ? String(upd.taFeedback) : null;
-          const attemptId = upd.attemptId ? String(upd.attemptId) : null;
-
-          if (attemptId) {
-            toUpdate.push({ attemptId, manualScore, taFeedback });
-          } else if (manualScore != null || (taFeedback && taFeedback.trim())) {
+            upd.manualScore == null || upd.manualScore === '' ? null : Number(upd.manualScore);
+          const taFeedback = String(upd.taFeedback || '');
+          const current = latest.get(assignmentId)?.get(studentId);
+          const status =
+            upd.missing === true || (manualScore === null && (!current || current.status === 'missing'))
+              ? 'missing'
+              : manualScore === null
+                ? 'submitted'
+                : 'graded';
+          const data = { manualScore, taFeedback, status };
+          const cell = cells[studentId][assignmentId];
+          if (cell) Object.assign(cell, data);
+          // Editing a historical mark must not overwrite a later submission.
+          if (
+            prior?.cells?.[studentId]?.[assignmentId] &&
+            (last?.id !== sessionId || current?.id !== (upd.attemptId || undefined))
+          )
+            continue;
+          if (current) updates.push({ id: current.id, data });
+          else if (manualScore != null || taFeedback.trim()) {
+            const id = randomUUID();
+            const submittedAt = new Date();
+            if (cell) Object.assign(cell, { attemptId: id, submittedAt: submittedAt.toISOString() });
             toCreate.push({
+              id,
               assignmentId,
               studentId,
               taskType: 'manual_task',
-              status: manualScore != null ? 'graded' : 'submitted',
-              submittedAt: new Date(),
-              manualScore,
-              taFeedback,
+              stateJson: JSON.stringify({ enteredByStaff: true }),
+              submittedAt,
+              ...data,
             });
           }
         }
-
-        if (toUpdate.length > 0) {
-          await Promise.all(
-            toUpdate.map((u) =>
-              tx.attempt.update({
-                where: { id: u.attemptId },
-                data: {
-                  status: u.manualScore != null ? 'graded' : 'submitted',
-                  manualScore: u.manualScore,
-                  taFeedback: u.taFeedback,
-                },
-              }),
-            ),
-          );
+        const groups = new Map<string, string[]>();
+        for (const u of updates) {
+          const key = JSON.stringify(u.data);
+          if (!groups.has(key)) groups.set(key, []);
+          groups.get(key)!.push(u.id);
         }
+        for (const [key, ids] of groups)
+          await tx.attempt.updateMany({ where: { id: { in: ids } }, data: JSON.parse(key) });
         if (toCreate.length > 0) {
           await tx.attempt.createMany({ data: toCreate });
         }
-        if (sessionId && Array.isArray(body.snapshot)) {
+        if (sessionId && sessionId !== 'new' && Array.isArray(body.snapshot)) {
           const key = 'grading/' + sessionId,
-            value = JSON.stringify({ rows: body.snapshot, ids: body.assignmentIds, comments: body.comments });
+            value = JSON.stringify({
+              rows: body.snapshot,
+              ids,
+              titles,
+              cells,
+              comments: body.comments || {},
+              feedback: body.feedback || {},
+            });
           await tx.systemSetting.upsert({ where: { key }, create: { key, value }, update: { value } });
         }
         return true;

@@ -10,7 +10,23 @@ export async function GET(req: NextRequest) {
   const { user } = auth;
   const classIdFilter = req.nextUrl.searchParams.get('classId');
 
-  const whereClause = classIdFilter ? { classId: classIdFilter } : {};
+  const group =
+    user.role !== 'student' && classIdFilter
+      ? await prisma.class.findFirst({
+          where: { id: classIdFilter, status: 'active' },
+          select: {
+            id: true,
+            name: true,
+            members: { where: { memberRole: 'student' }, select: { userId: true } },
+          },
+        })
+      : null;
+  if (classIdFilter && !group && user.role !== 'student')
+    return NextResponse.json({ error: 'Không tìm thấy lớp.' }, { status: 404 });
+  const tasks = group ? await prisma.classTask.findMany({ where: { classId: group.id } }) : [];
+  const whereClause = group
+    ? { OR: [{ classId: group.id }, { id: { in: tasks.map((t) => t.assignmentId) } }] }
+    : {};
 
   const access = user.role === 'student' ? await catalog(user.id) : null;
   const assignments = await prisma.assignment.findMany({
@@ -49,7 +65,21 @@ export async function GET(req: NextRequest) {
               orderBy: { startedAt: 'desc' },
             }
           : {
-              include: {
+              where: group ? { studentId: { in: group.members.map((m) => m.userId) } } : undefined,
+              select: {
+                id: true,
+                studentId: true,
+                status: true,
+                startedAt: true,
+                submittedAt: true,
+                elapsedSec: true,
+                rawCorrect: true,
+                rawTotal: true,
+                totalScore: true,
+                module2Tier: true,
+                manualScore: true,
+                taFeedback: true,
+                stateJson: true,
                 student: { select: { id: true, fullName: true, email: true } },
               },
               orderBy: { startedAt: 'desc' },
@@ -79,7 +109,7 @@ export async function GET(req: NextRequest) {
     if (req.nextUrl.searchParams.has('reminders'))
       return NextResponse.json({
         assignments: rows
-          .filter((a) => a.dueAt && a.dueAt > new Date())
+          .filter((a) => a.assigned && a.dueAt && a.dueAt > new Date())
           .map(({ id, title, dueAt, locked, attempts }) => ({
             id,
             title,
@@ -97,7 +127,21 @@ export async function GET(req: NextRequest) {
       : [];
     return NextResponse.json({ assignments: rows, practice });
   }
-  return NextResponse.json({ assignments });
+  return NextResponse.json({
+    assignments: assignments.map((a) => {
+      const task = tasks.find((t) => t.assignmentId === a.id);
+      return {
+        ...a,
+        class: group ? { id: group.id, name: group.name } : a.class,
+        dueAt: task?.deadline ?? a.dueAt,
+        lockAfter: task?.lockAfter ?? false,
+        attempts: a.attempts.map((t) => ({
+          ...t,
+          stateJson: a.taskType === 'manual_task' && 'stateJson' in t ? t.stateJson : undefined,
+        })),
+      };
+    }),
+  });
 }
 
 export async function POST(req: NextRequest) {
@@ -126,25 +170,46 @@ export async function POST(req: NextRequest) {
       return NextResponse.json({ error: 'Bài webtest cần chọn đề thi.' }, { status: 400 });
     }
 
-    const assignment = await prisma.assignment.create({
-      data: {
-        classId,
-        examId,
-        title,
-        taskType,
-        autoFullScoreOnSubmit,
-        instructions,
-        dueAt,
-        maxAttempts,
-        answerPolicy,
-        createdBy: auth.user.id,
-      },
-      include: {
-        class: { select: { id: true, name: true } },
-        exam: { select: { id: true, title: true } },
-      },
-    });
+    if (dueAt && (!Number.isFinite(+dueAt) || dueAt <= new Date()))
+      return NextResponse.json({ error: 'Chọn hạn nộp trong tương lai.' }, { status: 400 });
+    if (!(await prisma.class.count({ where: { id: classId, status: 'active' } })))
+      return NextResponse.json({ error: 'Lớp không còn hoạt động.' }, { status: 400 });
+    if (
+      examId &&
+      !(await prisma.exam.count({
+        where: {
+          id: examId,
+          isPublished: true,
+          modules: { some: { moduleIndex: 1, questions: { some: { isArchived: false } } } },
+        },
+      }))
+    )
+      return NextResponse.json({ error: 'Cần chọn đề đã công bố và có câu hỏi.' }, { status: 400 });
+    const assignment = await prisma.$transaction(async (tx) => {
+      const created = await tx.assignment.create({
+        data: {
+          classId,
+          examId,
+          title,
+          taskType,
+          autoFullScoreOnSubmit,
+          instructions,
+          maxAttempts,
+          answerPolicy,
+          createdBy: auth.user.id,
+        },
+        include: {
+          class: { select: { id: true, name: true } },
+          exam: { select: { id: true, title: true } },
+        },
+      });
 
+      if (dueAt)
+        await tx.classTask.create({
+          data: { classId, assignmentId: created.id, deadline: dueAt, lockAfter: body.lockAfter === true },
+        });
+      return { ...created, dueAt };
+    });
     return NextResponse.json({ assignment }, { status: 201 });
   } catch {
     return NextResponse.json({ error: 'Không thể giao bài tập.' }, { status: 500 });

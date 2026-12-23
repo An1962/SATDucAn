@@ -26,7 +26,7 @@ export function parseContact(raw: Record<string, unknown>) {
       find('parentphone', 'sodienthoaicuaphuhuynh', 'sodienthoaiphuhuynh', 'sdtphuhuynh'),
     ),
     parent_email: find('parentemail', 'emailcuaphuhuynh', 'emailphuhuynh').toLowerCase(),
-    class_code: find('classcode', 'malop', 'lop'),
+    class_code: find('classcode', 'malop', 'lop', 'lopsathocsinhdangtheohoc'),
   };
 }
 type Person = { id: string; email: string; phone: string | null; role: string };
@@ -44,4 +44,49 @@ export function matchContact<T extends Person>(people: T[], email: string, phone
   )
     return 'conflict';
   return u || null;
+}
+
+export function contactTab(names: string[], parents: boolean) {
+  const suffix = parents ? 'phuhuynhdien' : 'hocsinhdien';
+  const preferred = parents ? 'formphuhuynhdien' : 'formhocsinhdien2026';
+  const exact = names.find((n) => normalized(n) === preferred);
+  const candidates = names.filter((n) => normalized(n).includes(suffix));
+  return exact ?? (candidates.length === 1 ? candidates[0] : undefined);
+}
+type Row = Record<string, unknown>;
+export function reconcileContacts(students: Row[], parents: Row[]) {
+  const byPhone = new Map<string, Set<string>>();
+  const add = (k: string, v: string, map: Map<string, Set<string>>) => {
+    if (!k || !v) return;
+    if (!map.has(k)) map.set(k, new Set());
+    map.get(k)!.add(v);
+  };
+  const byEmail = new Map<string, Set<string>>();
+  for (const row of students) {
+    const s = parseContact(row);
+    add(s.phone, s.email, byPhone);
+    add(s.email, s.phone, byEmail);
+  }
+  const families = new Map<string, Set<string>>();
+  for (const row of parents) {
+    const p = parseContact(row);
+    add(p.phone, p.parent_email, families);
+  }
+  return parents.map((row) => {
+    const p = parseContact(row),
+      emails = byPhone.get(p.phone);
+    const inferred = emails?.size === 1 ? [...emails][0] : '';
+    const email = p.email || inferred;
+    const conflict =
+      (emails?.size || 0) > 1 ||
+      (families.get(p.phone)?.size || 0) > 1 ||
+      !!(p.email && inferred && p.email !== inferred) ||
+      !!(
+        email &&
+        p.phone &&
+        byEmail.has(email) &&
+        (!byEmail.get(email)!.has(p.phone) || byEmail.get(email)!.size > 1)
+      );
+    return { row: email && !p.email ? { studentemail: email, ...row } : row, conflict };
+  });
 }

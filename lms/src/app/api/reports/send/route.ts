@@ -1,180 +1,169 @@
 import { NextRequest, NextResponse } from 'next/server';
+import { createHash } from 'node:crypto';
 import { prisma } from '@/lib/db';
 import { requireRole } from '@/lib/auth';
-import { buildParentReportEmailHtml, sendParentReportEmail } from '@/lib/email/mailer';
-import { createParentReportRecord } from '@/lib/sat/report-builder';
-
+import {
+  buildParentReportEmailHtml,
+  sendParentReportEmail,
+  validMailbox,
+  verifyMail,
+} from '@/lib/email/mailer';
+import { createParentReportRecord, ReportConflict } from '@/lib/sat/report-builder';
 export const maxDuration = 120;
+const invalid = (error: string, status = 400) => NextResponse.json({ error }, { status });
 export async function POST(req: NextRequest) {
   const auth = await requireRole(['admin', 'ta']);
   if (auth.error) return auth.error;
-
   try {
-    const body = await req.json();
-    const mode = body?.mode as 'preview' | 'test' | 'batch';
-    const baseUrl = process.env.NEXT_PUBLIC_APP_URL?.replace(/\/$/, '') || req.nextUrl.origin;
-
-    if (mode === 'preview' || mode === 'test') {
-      let reportId = body?.reportId ? String(body.reportId) : '';
-      let reportRecord = reportId
-        ? await prisma.parentReport.findUnique({
-            where: { id: reportId },
-            include: {
-              student: { select: { fullName: true, parentEmail: true } },
-              class: { select: { name: true } },
-            },
-          })
-        : null;
-
-      if (reportId && !reportRecord) {
-        return NextResponse.json({ error: 'Báo cáo không tồn tại.' }, { status: 404 });
-      }
-      if (!reportRecord) {
-        const classId = String(body?.classId || '').trim();
-        let studentId = String(body?.studentId || '').trim();
-        if (!classId) {
-          return NextResponse.json({ error: 'Thiếu classId để tạo xem trước.' }, { status: 400 });
-        }
-        if (!studentId) {
-          const firstStu = await prisma.classMember.findFirst({
-            where: { classId, memberRole: 'student' },
-          });
-          if (!firstStu) {
-            return NextResponse.json({ error: 'Lớp chưa có học sinh.' }, { status: 400 });
-          }
-          studentId = firstStu.userId;
-        }
-        const member = await prisma.classMember.findFirst({
-          where: { classId, userId: studentId, memberRole: 'student' },
-        });
-        if (!member) return NextResponse.json({ error: 'Học sinh không thuộc lớp.' }, { status: 400 });
-        const created = await createParentReportRecord({
-          classId,
+    const body = await req.json().catch(() => null);
+    const mode = body?.mode;
+    if (mode === 'verify') return NextResponse.json(await verifyMail());
+    if (!['test', 'batch', 'preview'].includes(mode)) return invalid('Chế độ gửi không hợp lệ.');
+    const baseUrl = (process.env.NEXT_PUBLIC_APP_URL || req.nextUrl.origin).replace(/\/$/, '');
+    const cls = String(body.classId || '');
+    const sessionId = body.sessionId ? String(body.sessionId) : undefined;
+    const periodLabel =
+      String(body.periodLabel || '').trim() ||
+      'Báo cáo ' + new Date().toLocaleDateString('vi-VN', { timeZone: 'Asia/Ho_Chi_Minh' });
+    const testEmail = String(body.testEmail || '').trim();
+    if (mode === 'test' && !validMailbox(testEmail)) return invalid('Nhập đúng một địa chỉ email nhận thử.');
+    async function prepare(studentId: string, preview: boolean) {
+      const taComment = mode === 'batch' ? '' : String(body.taComment || '');
+      return (
+        await createParentReportRecord({
+          classId: cls,
           studentId,
-          periodLabel: String(body?.periodLabel || `Báo cáo ${new Date().toLocaleDateString('vi-VN')}`),
-          taComment: String(body?.comments?.[studentId] ?? body?.taComment ?? ''),
-          assignmentIds: body?.assignmentIds,
-        });
-        reportRecord = {
-          ...created.report,
-          student: {
-            fullName: created.report.student.fullName,
-            parentEmail: created.report.student.parentEmail,
-          },
-          class: { name: created.report.class.name },
-        };
-        reportId = reportRecord.id;
-      }
-
-      const summary = JSON.parse(reportRecord.summaryJson || '{}');
-      const subject = `[SAT Đức An] Báo cáo học tập — ${reportRecord.student.fullName} (${reportRecord.periodLabel})`;
-      const html = buildParentReportEmailHtml({
-        studentName: reportRecord.student.fullName,
-        className: reportRecord.class.name,
-        periodLabel: reportRecord.periodLabel,
-        attendanceRatePercent: summary.attendance?.attendanceRatePercent ?? 100,
-        homeworkRatePercent: summary.homework?.completionRatePercent ?? 100,
-        testResults: summary.testResults || [],
-        taComment: reportRecord.taComment,
-        reportUrl: `${baseUrl}/parent-report/${reportRecord.shareToken}`,
-      });
-
-      if (mode === 'preview') {
-        return NextResponse.json({ subject, html, reportId });
-      }
-
-      const testEmail = String(body?.testEmail || '').trim();
-      if (!testEmail) {
-        return NextResponse.json({ error: 'Vui lòng nhập email nhận thử.' }, { status: 400 });
-      }
-      const result = await sendParentReportEmail({
-        reportId,
-        recipientEmail: testEmail,
-        subject,
-        html,
-      });
-      return NextResponse.json({ ...result, recipientEmail: testEmail, subject, html });
+          sessionId,
+          version: body.version,
+          periodLabel,
+          taComment,
+          preview,
+        })
+      ).report;
     }
-
-    if (mode === 'batch') {
-      const classId = String(body?.classId || '').trim();
-      const periodLabel =
-        String(body?.periodLabel || '').trim() || `Báo cáo ${new Date().toLocaleDateString('vi-VN')}`;
-      const taComment = String(body?.taComment || '').trim();
-
-      if (!classId) {
-        return NextResponse.json({ error: 'Thiếu classId.' }, { status: 400 });
-      }
-
-      const members = await prisma.classMember.findMany({
-        where: {
-          classId,
-          memberRole: 'student',
-          ...(Array.isArray(body.studentIds) ? { userId: { in: body.studentIds.map(String) } } : {}),
-        },
-        include: {
-          user: { select: { id: true, fullName: true, parentEmail: true } },
-        },
+    function render(report: {
+      student: { fullName: string };
+      class: { name: string };
+      periodLabel: string;
+      summaryJson: string;
+      taComment: string;
+      shareToken: string;
+    }) {
+      const summary = JSON.parse(report.summaryJson);
+      const subject =
+        (mode === 'test' ? '[Gửi thử] ' : '') +
+        '[SAT Đức An] Báo cáo học tập — ' +
+        report.student.fullName +
+        ' (' +
+        report.periodLabel +
+        ')';
+      const html = buildParentReportEmailHtml({
+        studentName: report.student.fullName,
+        className: report.class.name,
+        periodLabel: report.periodLabel,
+        attendanceRatePercent: summary.attendance?.totalSessions
+          ? summary.attendance.attendanceRatePercent
+          : null,
+        homeworkRatePercent: summary.homework?.assignedCount ? summary.homework.completionRatePercent : null,
+        testResults: summary.testResults || [],
+        taComment: report.taComment,
+        reportUrl:
+          mode === 'preview' && !body.reportId ? '#' : baseUrl + '/parent-report/' + report.shareToken,
       });
-
-      const results: Array<{
-        studentName: string;
-        parentEmail: string | null;
-        status: string;
-        errorMessage?: string;
-      }> = [];
-
-      for (const m of members) {
-        if (!m.user.parentEmail) {
-          results.push({
-            studentName: m.user.fullName,
-            parentEmail: null,
-            status: 'skipped_no_email',
-          });
+      return { subject, html };
+    }
+    if (mode !== 'batch') {
+      let report;
+      if (body.reportId) {
+        report = await prisma.parentReport.findUnique({
+          where: { id: String(body.reportId) },
+          include: { student: { select: { fullName: true } }, class: { select: { name: true } } },
+        });
+        if (!report || (report.expiresAt && report.expiresAt <= new Date()))
+          return invalid('Báo cáo không tồn tại hoặc đã hết hạn.', 404);
+      } else {
+        const member =
+          cls &&
+          (await prisma.classMember.findFirst({
+            where: {
+              classId: cls,
+              userId: body.studentId ? String(body.studentId) : undefined,
+              memberRole: 'student',
+            },
+          }));
+        if (!member) return invalid('Chưa chọn học sinh thuộc lớp.');
+        report = await prepare(member.userId, mode === 'preview');
+      }
+      const content = render(report);
+      if (mode === 'preview') return NextResponse.json({ ...content, reportId: report.id || null });
+      return NextResponse.json(
+        await sendParentReportEmail({ reportId: report.id, recipientEmail: testEmail, ...content }),
+      );
+    }
+    if (!cls || !Array.isArray(body.studentIds) || !body.studentIds.length || body.studentIds.length > 5)
+      return invalid('Chọn từ 1 đến 5 học sinh mỗi lượt xử lý.');
+    const ids: string[] = body.studentIds.map(String);
+    const members = await prisma.classMember.findMany({
+      where: { classId: cls, memberRole: 'student', userId: { in: ids } },
+      select: { user: { select: { id: true, fullName: true, parentEmail: true } } },
+    });
+    if (members.length !== ids.length) return invalid('Danh sách lớp đã thay đổi. Tải lại để kiểm tra.', 409);
+    const results = [];
+    for (const { user } of members) {
+      const parentEmail = user.parentEmail?.trim() || '';
+      const row = { studentId: user.id, studentName: user.fullName, parentEmail };
+      if (!parentEmail || !validMailbox(parentEmail)) {
+        results.push({ ...row, status: parentEmail ? 'skipped_invalid_email' : 'skipped_no_email' });
+        continue;
+      }
+      if (body.recipients?.[user.id]?.trim() !== parentEmail) {
+        results.push({
+          ...row,
+          status: 'changed',
+          errorMessage: 'Địa chỉ nhận đã thay đổi. Hãy kiểm tra lại.',
+        });
+        continue;
+      }
+      try {
+        const report = await prepare(user.id, false);
+        if (report.student.parentEmail?.trim() !== parentEmail) {
+          results.push({ ...row, status: 'changed' });
           continue;
         }
-
-        const { report, summary } = await createParentReportRecord({
-          classId,
-          studentId: m.user.id,
-          periodLabel,
-          taComment: String(body?.comments?.[m.userId] ?? taComment),
-          assignmentIds: body?.assignmentIds,
-        });
-
-        const subject = `[SAT Đức An] Báo cáo học tập — ${report.student.fullName} (${report.periodLabel})`;
-        const html = buildParentReportEmailHtml({
-          studentName: report.student.fullName,
-          className: report.class.name,
-          periodLabel: report.periodLabel,
-          attendanceRatePercent: summary.attendance.attendanceRatePercent,
-          homeworkRatePercent: summary.homework.completionRatePercent,
-          testResults: summary.testResults,
-          taComment: report.taComment,
-          reportUrl: `${baseUrl}/parent-report/${report.shareToken}`,
-        });
-
-        const sent = await sendParentReportEmail({
+        const deliveryKey =
+          'batch-' +
+          createHash('sha256')
+            .update(
+              JSON.stringify([
+                cls,
+                sessionId,
+                user.id,
+                parentEmail.toLowerCase(),
+                report.periodLabel,
+                report.taComment,
+                JSON.parse(report.summaryJson).attendance,
+                JSON.parse(report.summaryJson).testResults,
+              ]),
+            )
+            .digest('hex');
+        const result = await sendParentReportEmail({
           reportId: report.id,
-          recipientEmail: m.user.parentEmail,
-          subject,
-          html,
+          recipientEmail: parentEmail,
+          deliveryKey,
+          ...render(report),
         });
-
+        results.push({ ...row, ...result });
+      } catch (err) {
         results.push({
-          studentName: m.user.fullName,
-          parentEmail: m.user.parentEmail,
-          status: sent.status,
-          errorMessage: sent.errorMessage,
+          ...row,
+          status: err instanceof ReportConflict ? 'changed' : 'unknown',
+          errorMessage: err instanceof ReportConflict ? err.message : 'Kiểm tra nhật ký trước khi gửi lại.',
         });
       }
-
-      return NextResponse.json({ results });
     }
-
-    return NextResponse.json({ error: 'Mode không hợp lệ.' }, { status: 400 });
+    return NextResponse.json({ results });
   } catch (err) {
-    console.error('Send parent report error:', err);
-    return NextResponse.json({ error: 'Lỗi khi xử lý gửi email báo cáo.' }, { status: 500 });
+    if (err instanceof ReportConflict) return invalid(err.message, 409);
+    return invalid('Chưa xác nhận được kết quả. Kiểm tra nhật ký gửi.', 500);
   }
 }

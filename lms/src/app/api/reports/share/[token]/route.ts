@@ -1,10 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { prisma } from '@/lib/db';
 
-export async function GET(
-  _req: NextRequest,
-  context: { params: Promise<{ token: string }> },
-) {
+export async function GET(_req: NextRequest, context: { params: Promise<{ token: string }> }) {
   const { token } = await context.params;
   if (!token || !/^[a-f0-9]{16,64}$/i.test(token)) {
     return NextResponse.json({ error: 'Mã báo cáo không hợp lệ.' }, { status: 400 });
@@ -13,7 +10,7 @@ export async function GET(
   const report = await prisma.parentReport.findUnique({
     where: { shareToken: token },
     include: {
-      student: { select: { fullName: true, parentPhone: true, parentEmail: true } },
+      student: { select: { fullName: true } },
       class: { select: { name: true, courseLevel: true, scheduleText: true } },
     },
   });

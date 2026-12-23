@@ -23,6 +23,8 @@ function toggle(ids: string[], id: string) {
 }
 export function ClassPlan({ id, refresh }: { id: string; refresh: () => void }) {
   const [plan, load] = useState<Plan>(),
+    [filter, findTask] = useState(''),
+    [incomplete, onlyMissing] = useState(false),
     [query, search] = useState(''),
     [ids, pick] = useState<string[]>([]),
     [grants, grant] = useState<string[]>([]),
@@ -34,11 +36,15 @@ export function ClassPlan({ id, refresh }: { id: string; refresh: () => void }) 
   const path = '/api/classes/' + id + '/plan';
   useEffect(() => {
     fetch(path)
-      .then((r) => r.json())
+      .then((r) => {
+        if (!r.ok) throw Error();
+        return r.json();
+      })
       .then((p) => {
         load(p);
         grant(p.grants);
-      });
+      })
+      .catch(() => say('Không tải được lớp. Vui lòng tải lại.'));
   }, [path]);
   async function save(op: string, data: object) {
     wait(true);
@@ -55,15 +61,24 @@ export function ClassPlan({ id, refresh }: { id: string; refresh: () => void }) 
         pick([]);
         refresh();
       }
-      if (op === 'assign' || op === 'unassign') select([]);
+      if (op === 'assign' || op === 'unassign') {
+        select([]);
+        refresh();
+        say(op === 'assign' ? 'Đã cập nhật hạn cho ' + chosen.length + ' bài.' : 'Đã gỡ hạn của lớp.');
+      }
     } catch {
       say('Kiểm tra kết nối rồi tải lại.');
     } finally {
       wait(false);
     }
   }
-  if (!plan) return <p>Đang tải danh sách…</p>;
+  if (!plan) return <p>{msg || 'Đang tải danh sách…'}</p>;
   const members = new Map(plan.members.map((m) => [m.userId, m]));
+  const roster = plan.students.filter((s) => members.has(s.id));
+  const missing = (s: Person) => !s.parentEmail || !s.parentName || !s.parentPhone;
+  const options = plan.options.filter((a) =>
+    (a.course + ' ' + a.title).toLowerCase().includes(filter.trim().toLowerCase()),
+  );
   const people = plan.students.filter((s) =>
     (s.fullName + ' ' + s.email).toLowerCase().includes(query.toLowerCase()),
   );
@@ -82,6 +97,23 @@ export function ClassPlan({ id, refresh }: { id: string; refresh: () => void }) 
         </a>
         <span role="status">{msg}</span>
       </div>
+      <div className="bar text-sm text-slate-700">
+        {(Object.keys(checks) as Flag[]).map((f) => (
+          <span key={f} className="bg-sky-50 px-3 py-2 rounded-lg">
+            {checks[f]}{' '}
+            <b>
+              {roster.filter((s) => members.get(s.id)?.[f]).length}/{members.size}
+            </b>
+          </span>
+        ))}
+        <label>
+          <input type="checkbox" checked={incomplete} onChange={(e) => onlyMissing(e.target.checked)} /> Thiếu
+          thông tin PH ({roster.filter(missing).length})
+        </label>
+        <a className="quiet" href={'/ta/assignments?classId=' + id}>
+          Theo dõi nộp bài
+        </a>
+      </div>
       <div className="overflow-auto max-h-80">
         <table className="data">
           <thead>
@@ -97,7 +129,8 @@ export function ClassPlan({ id, refresh }: { id: string; refresh: () => void }) 
             {people.map((s) => {
               const m = members.get(s.id);
               return (
-                m && (
+                m &&
+                (!incomplete || missing(s)) && (
                   <tr key={s.id}>
                     <td>
                       <a href={'/admin/students/' + s.id}>{s.fullName}</a>
@@ -162,12 +195,30 @@ export function ClassPlan({ id, refresh }: { id: string; refresh: () => void }) 
         </button>
       </details>
       <details>
-        <summary>Giao bài từ nhiều khóa học · {chosen.length} bài đã chọn</summary>
+        <summary>
+          Giao bài từ nhiều khóa học · {plan.tasks.length} bài có hạn · {chosen.length} bài đã chọn
+        </summary>
         <p className="text-sm my-2">
           Giao bài sẽ mở riêng các bài đã chọn cho lớp. Lịch mở và đóng của bài học vẫn áp dụng.
         </p>
+        <div className="bar mb-2">
+          <input
+            placeholder="Tìm khóa học hoặc bài tập"
+            value={filter}
+            onChange={(e) => findTask(e.target.value)}
+          />
+          <button
+            className="quiet"
+            onClick={() => select([...new Set([...chosen, ...options.map((a) => a.id)])])}
+          >
+            Chọn {options.length} bài đang lọc
+          </button>
+          <button className="quiet" onClick={() => select([])}>
+            Bỏ chọn
+          </button>
+        </div>
         <div className="max-h-72 overflow-auto">
-          {plan.options.map((a) => {
+          {options.map((a) => {
             const t = plan.tasks.find((t) => t.assignmentId === a.id);
             return (
               <label className="block py-1" key={a.id}>
@@ -187,7 +238,13 @@ export function ClassPlan({ id, refresh }: { id: string; refresh: () => void }) 
         </div>
         <div className="bar mt-3">
           <label>
-            Hạn nộp <input type="datetime-local" value={time} onChange={(e) => date(e.target.value)} />
+            Hạn nộp{' '}
+            <input
+              aria-label="Hạn giao nhiều bài"
+              type="datetime-local"
+              value={time}
+              onChange={(e) => date(e.target.value)}
+            />
           </label>
           <label>
             <input type="checkbox" checked={lock} onChange={(e) => set(e.target.checked)} /> Khóa khi hết hạn

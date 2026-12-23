@@ -69,7 +69,7 @@ export function Reminders({ user }: { user: string }) {
               return slot &&
                 minutes > 0 &&
                 !a.locked &&
-                !a.attempts.some((t) => t.status !== 'in_progress') &&
+                !a.attempts.some((t) => ['submitted', 'graded'].includes(t.status)) &&
                 !localStorage.getItem(key)
                 ? [{ ...a, key, minutes }]
                 : [];

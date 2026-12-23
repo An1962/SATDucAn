@@ -9,6 +9,7 @@ interface AttemptItem {
   rawCorrect: number;
   rawTotal: number;
   totalScore: number | null;
+  elapsedSec: number;
   module2Tier: string | null;
   manualScore: number | null;
   taFeedback: string | null;
@@ -21,161 +22,286 @@ interface AssignmentItem {
   title: string;
   taskType: string;
   dueAt: string | null;
+  lockAfter: boolean;
   answerPolicy: string;
   class: { id: string; name: string };
   attempts: AttemptItem[];
 }
 
-export function TaAssignmentsClient() {
-  const [assignments, setAssignments] = useState<AssignmentItem[]>([]);
-  const [statusMsg, setStatusMsg] = useState('');
-
-  async function loadData() {
-    const res = await fetch('/api/assignments');
-    if (res.ok) {
-      const data = await res.json();
-      setAssignments(data.assignments || []);
-    }
-  }
-
-  useEffect(() => {
-    loadData();
-  }, []);
-
-  async function handleGradeManual(attemptId: string) {
-    const scoreStr = prompt('Nhập điểm bài thủ công (thang 10):', '9');
-    if (scoreStr == null) return;
-    const feedback = prompt('Nhận xét của Trợ giảng:', 'Làm bài đầy đủ, từ vựng tốt.') ?? '';
-    const res = await fetch(`/api/attempts/${attemptId}`, {
-      method: 'PATCH',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({
-        action: 'grade_manual',
-        manualScore: Number(scoreStr),
-        taFeedback: feedback,
-      }),
-    });
-    if (res.ok) {
-      setStatusMsg('Đã lưu điểm & nhận xét.');
-      loadData();
-    }
-  }
-
+type Student = { id: string; fullName: string; email: string };
+type Group = { id: string; name: string; members: { memberRole: string; user: Student }[] };
+const done = (a: AttemptItem) => ['submitted', 'graded'].includes(a.status);
+function Grade({ attempt: a, refresh }: { attempt: AttemptItem; refresh: () => void }) {
+  const [score, set] = useState(a.manualScore?.toString() ?? ''),
+    [text, edit] = useState(a.taFeedback || ''),
+    [busy, wait] = useState(false),
+    [msg, say] = useState('');
   return (
-    <div className="space-y-6">
-      <div className="flex items-center justify-between">
-        <div>
-          <h1 className="text-2xl font-black text-slate-900">Theo dõi & Chấm bài (Trợ giảng)</h1>
-          <p className="text-sm text-slate-500">
-            Theo dõi tiến độ nộp bài đúng hạn/trễ hạn, điểm Adaptive 200–800 và chấm bài Manual Task.
-          </p>
+    <form
+      className="bar"
+      onSubmit={async (e) => {
+        e.preventDefault();
+        wait(true);
+        try {
+          const r = await fetch('/api/attempts/' + a.id, {
+            method: 'PATCH',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ action: 'grade_manual', manualScore: Number(score), taFeedback: text }),
+          });
+          if (!r.ok) throw Error();
+          say('Đã lưu');
+          refresh();
+        } catch {
+          say('Chưa lưu được điểm.');
+        } finally {
+          wait(false);
+        }
+      }}
+    >
+      <input
+        aria-label="Điểm bài nộp"
+        className="w-20"
+        type="number"
+        required
+        min="0"
+        max="10"
+        step="any"
+        placeholder="/10"
+        value={score}
+        onChange={(e) => {
+          set(e.target.value);
+          say('');
+        }}
+      />
+      <input
+        placeholder="Nhận xét"
+        value={text}
+        onChange={(e) => {
+          edit(e.target.value);
+          say('');
+        }}
+      />
+      <button disabled={busy} className="quiet">
+        Lưu
+      </button>
+      <small role="status">{msg}</small>
+    </form>
+  );
+}
+export function TaAssignmentsClient() {
+  const [classes, setClasses] = useState<Group[]>([]),
+    [id, choose] = useState(''),
+    [items, show] = useState<AssignmentItem[]>([]),
+    [mode, filter] = useState('all'),
+    [term, search] = useState(''),
+    [all, expand] = useState(false),
+    [version, refresh] = useState(0),
+    [msg, say] = useState('Đang tải lớp…');
+  useEffect(() => {
+    fetch('/api/classes')
+      .then((r) => r.json())
+      .then(({ classes: list }: { classes: Group[] }) => {
+        const requested = new URLSearchParams(location.search).get('classId');
+        setClasses(list);
+        choose(list.find((c) => c.id === requested)?.id || list[0]?.id || '');
+        say(list.length ? '' : 'Chưa có lớp hoạt động.');
+      })
+      .catch(() => say('Không tải được lớp.'));
+  }, []);
+  useEffect(() => {
+    if (!id) return;
+    let active = true;
+    fetch('/api/assignments?classId=' + encodeURIComponent(id))
+      .then((r) => {
+        if (!r.ok) throw Error();
+        return r.json();
+      })
+      .then((d) => {
+        if (active) {
+          show(d.assignments);
+          say(d.assignments.length ? '' : 'Chưa có bài giao.');
+        }
+      })
+      .catch(() => {
+        if (active) say('Không tải được bài giao.');
+      });
+    return () => {
+      active = false;
+    };
+  }, [id, version]);
+  const roster =
+    classes
+      .find((c) => c.id === id)
+      ?.members.filter((m) => m.memberRole === 'student')
+      .map((m) => m.user) || [];
+  return (
+    <div className="space-y-4">
+      <h1 className="text-2xl font-black text-[#003366]">Theo dõi nộp bài và chấm điểm</h1>
+      <section className="panel space-y-3">
+        <div className="bar">
+          <select
+            aria-label="Lớp theo dõi"
+            value={id}
+            onChange={(e) => {
+              show([]);
+              choose(e.target.value);
+              say('Đang tải…');
+            }}
+          >
+            {classes.map((c) => (
+              <option value={c.id} key={c.id}>
+                {c.name} · {c.members.filter((m) => m.memberRole === 'student').length} học viên
+              </option>
+            ))}
+          </select>
+          <a className="quiet" href="/admin/classes">
+            Quản lý và giao bài
+          </a>
+          {id && (
+            <a href={'/ta/gradebook/' + id} className="action">
+              Điểm danh, chấm cả lớp và gửi báo cáo →
+            </a>
+          )}
         </div>
-        {statusMsg && (
-          <div className="px-4 py-2 rounded-lg bg-emerald-50 border border-emerald-200 text-emerald-800 text-sm font-semibold">
-            {statusMsg}
-          </div>
-        )}
-      </div>
-
-      <div className="space-y-4">
-        {assignments.map((a) => (
-          <div key={a.id} className="bg-white p-5 rounded-xl border border-slate-200 shadow-sm">
-            <div className="flex flex-wrap items-center justify-between gap-2 pb-3 border-b border-slate-100">
-              <div>
-                <span className="text-xs font-bold uppercase px-2 py-0.5 rounded bg-blue-50 text-[#003366] mr-2">
-                  {a.class.name}
-                </span>
-                <span className="text-xs font-bold uppercase px-2 py-0.5 rounded bg-slate-100 text-slate-700 mr-2">
-                  {a.taskType}
-                </span>
-                <span className="font-bold text-slate-900">{a.title}</span>
-              </div>
-              <div className="text-xs text-slate-500">
-                Hạn nộp: {a.dueAt ? new Date(a.dueAt).toLocaleString('vi-VN') : 'Không giới hạn'} · Policy:{' '}
-                <code>{a.answerPolicy}</code>
-              </div>
+        <div className="bar">
+          <input
+            value={term}
+            onChange={(e) => search(e.target.value)}
+            placeholder="Tìm bài, tên hoặc email"
+          />
+          <select aria-label="Tiến độ nộp bài" value={mode} onChange={(e) => filter(e.target.value)}>
+            <option value="all">Tất cả trạng thái</option>
+            <option value="missing">Chưa nộp</option>
+            <option value="pending">Chờ chấm</option>
+            <option value="late">Nộp trễ</option>
+            <option value="done">Đã nộp</option>
+          </select>
+          <label>
+            <input type="checkbox" checked={all} onChange={(e) => expand(e.target.checked)} /> Xem tất cả lượt
+            làm
+          </label>
+          <button className="quiet" onClick={() => refresh((v) => v + 1)}>
+            Cập nhật
+          </button>
+        </div>
+        {msg && <p role="status">{msg}</p>}
+      </section>
+      {items.map((a) => {
+        const byStudent = new Map<string, AttemptItem[]>();
+        for (const t of a.attempts) {
+          const bucket = byStudent.get(t.student.id) || [];
+          bucket.push(t);
+          byStudent.set(t.student.id, bucket);
+        }
+        let complete = 0;
+        const rows = roster.flatMap((s) => {
+          const attempts = byStudent.get(s.id) || [];
+          const latest = attempts.find((t) => t.status !== 'in_progress') ?? attempts[0];
+          if (latest && done(latest)) complete++;
+          if (!(a.title + ' ' + s.fullName + ' ' + s.email).toLowerCase().includes(term.toLowerCase().trim()))
+            return [];
+          return (all && attempts.length ? attempts : [latest || attempts[0]])
+            .map((t) => {
+              const entered =
+                !!t && a.taskType === 'manual_task' && t.stateJson === '{"enteredByStaff":true}';
+              const submitted = !!t && done(t),
+                late = !!(
+                  submitted &&
+                  !entered &&
+                  a.dueAt &&
+                  t?.submittedAt &&
+                  Date.parse(t.submittedAt) > Date.parse(a.dueAt)
+                ),
+                pending = a.taskType === 'manual_task' && submitted && t.manualScore === null;
+              return { s, t, entered, late, submitted, pending, count: attempts.length };
+            })
+            .filter(
+              (r) =>
+                mode === 'all' ||
+                (mode === 'missing' && !r.submitted) ||
+                (mode === 'done' && r.submitted) ||
+                (mode === 'late' && r.late) ||
+                (mode === 'pending' && r.pending),
+            );
+        });
+        if (!rows.length && (term || mode !== 'all')) return null;
+        return (
+          <section className="panel space-y-2" key={a.id}>
+            <div className="bar justify-between">
+              <h2>{a.title}</h2>
+              <strong className="text-[#075595]">
+                {complete}/{roster.length} đã nộp
+              </strong>
             </div>
-
-            {a.attempts.length === 0 ? (
-              <p className="text-xs text-slate-400 mt-3">Chưa có học sinh nào làm bài này.</p>
-            ) : (
-              <div className="mt-3 overflow-x-auto">
-                <table className="w-full text-xs text-left">
-                  <thead>
-                    <tr className="text-slate-500 border-b border-slate-200">
-                      <th className="py-2 pr-3">Học sinh</th>
-                      <th className="py-2 pr-3">Trạng thái</th>
-                      <th className="py-2 pr-3">Tiến độ hạn</th>
-                      <th className="py-2 pr-3">Kết quả</th>
-                      <th className="py-2 text-right">Thao tác</th>
+            <p className="text-sm text-slate-600">
+              {a.taskType === 'manual_task' ? 'Dịch / Vocabulary' : 'Webtest'} ·{' '}
+              {a.dueAt
+                ? 'Hạn ' +
+                  new Date(a.dueAt).toLocaleString('vi-VN') +
+                  (a.lockAfter ? ' · Khóa sau hạn' : ' · Cho nộp trễ')
+                : 'Không giới hạn thời gian nộp'}
+            </p>
+            <div className="overflow-auto max-h-96">
+              <table className="data">
+                <thead className="sticky top-0 bg-slate-50">
+                  <tr>
+                    <th>Học sinh</th>
+                    <th>Tiến độ</th>
+                    <th>Kết quả</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {rows.map(({ s, t, entered, submitted, late, pending, count }) => (
+                    <tr key={t?.id || s.id}>
+                      <td>
+                        <b>{s.fullName}</b>
+                        <div>{s.email}</div>
+                        {count > 0 && <small>{count} lượt</small>}
+                      </td>
+                      <td>
+                        <b className={late || !submitted ? 'text-amber-800' : 'text-emerald-800'}>
+                          {!submitted
+                            ? t?.status === 'in_progress'
+                              ? 'Đang làm'
+                              : 'Chưa nộp'
+                            : entered
+                              ? 'Trợ giảng ghi nhận'
+                              : late
+                                ? 'Nộp trễ'
+                                : pending
+                                  ? 'Chờ chấm'
+                                  : a.dueAt
+                                    ? 'Đúng hạn'
+                                    : 'Đã nộp'}
+                        </b>
+                        {submitted && !entered && t.submittedAt && (
+                          <div>{new Date(t.submittedAt).toLocaleString('vi-VN')}</div>
+                        )}
+                      </td>
+                      <td>
+                        {!submitted ? (
+                          '—'
+                        ) : a.taskType === 'manual_task' ? (
+                          <>
+                            <Submission id={t.id} raw={t.stateJson} />
+                            <Grade attempt={t} refresh={() => refresh((v) => v + 1)} />
+                          </>
+                        ) : (
+                          <>
+                            {t.rawCorrect}/{t.rawTotal} đúng ·{' '}
+                            {t.totalScore != null ? t.totalScore + '/800 · ' : ''}
+                            {Math.floor(t.elapsedSec / 60)} phút {t.elapsedSec % 60} giây
+                          </>
+                        )}
+                      </td>
                     </tr>
-                  </thead>
-                  <tbody>
-                    {a.attempts.map((att) => {
-                      const isLate =
-                        a.dueAt && att.submittedAt && new Date(att.submittedAt) > new Date(a.dueAt);
-                      return (
-                        <tr key={att.id} className="border-b border-slate-100 last:border-0">
-                          <td className="py-2.5 pr-3 font-semibold text-slate-800">
-                            {att.student.fullName}
-                            {a.taskType === 'manual_task' && <Submission id={att.id} raw={att.stateJson} />}
-                            <div className="text-[11px] font-normal text-slate-400">{att.student.email}</div>
-                          </td>
-                          <td className="py-2.5 pr-3">
-                            <span className="px-2 py-0.5 rounded bg-slate-100 font-mono">{att.status}</span>
-                          </td>
-                          <td className="py-2.5 pr-3">
-                            {att.submittedAt ? (
-                              isLate ? (
-                                <span className="text-red-600 font-bold">Nộp trễ</span>
-                              ) : (
-                                <span className="text-emerald-600 font-bold">Đúng hạn</span>
-                              )
-                            ) : (
-                              <span className="text-amber-600 font-semibold">Đang làm</span>
-                            )}
-                          </td>
-                          <td className="py-2.5 pr-3 font-bold text-[#003366]">
-                            {a.taskType === 'webtest' ? (
-                              <>
-                                {att.rawCorrect}/{att.rawTotal} đúng
-                                {att.totalScore != null && (
-                                  <span className="ml-2 px-1.5 py-0.5 rounded bg-amber-100 text-amber-900">
-                                    {att.totalScore}/800 ({att.module2Tier})
-                                  </span>
-                                )}
-                              </>
-                            ) : (
-                              <>
-                                {att.manualScore != null ? `${att.manualScore} điểm` : 'Chờ chấm'}
-                                {att.taFeedback && (
-                                  <div className="text-[11px] font-normal text-slate-500">
-                                    {att.taFeedback}
-                                  </div>
-                                )}
-                              </>
-                            )}
-                          </td>
-                          <td className="py-2.5 text-right">
-                            {a.taskType === 'manual_task' && (
-                              <button
-                                onClick={() => handleGradeManual(att.id)}
-                                className="px-3 py-1 rounded bg-[#003366] text-white font-bold hover:bg-[#004488] cursor-pointer"
-                              >
-                                Chấm / Nhận xét
-                              </button>
-                            )}
-                          </td>
-                        </tr>
-                      );
-                    })}
-                  </tbody>
-                </table>
-              </div>
-            )}
-          </div>
-        ))}
-      </div>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          </section>
+        );
+      })}
     </div>
   );
 }

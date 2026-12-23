@@ -162,9 +162,11 @@ export function StudentHomeClient() {
                           <div>
                             <span className="font-semibold">
                               Trạng thái:{' '}
-                              {latest.status === 'graded'
-                                ? `Đã chấm (${latest.manualScore} điểm)`
-                                : 'Đã nộp — chờ trợ giảng chấm'}
+                              {latest.status === 'missing'
+                                ? 'Chưa nộp'
+                                : latest.status === 'graded'
+                                  ? `Đã chấm (${latest.manualScore} điểm)`
+                                  : 'Đã nộp — chờ trợ giảng chấm'}
                             </span>
                             {latest.taFeedback && (
                               <p className="text-slate-600 mt-1">Nhận xét: {latest.taFeedback}</p>
