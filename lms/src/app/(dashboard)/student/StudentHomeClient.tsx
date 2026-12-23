@@ -177,7 +177,15 @@ export function StudentHomeClient() {
                     )}
                   </div>
 
-                  <div>
+                  <div className="space-y-2">
+                    {a.taskType === 'webtest' && latest && !inProgress && (
+                      <Link
+                        href={`/exam/${a.id}?reviewAttemptId=${latest.id}`}
+                        className="inline-flex items-center justify-center w-full py-2 rounded-lg bg-emerald-50 hover:bg-emerald-100 border border-emerald-300 text-emerald-800 font-bold text-sm transition"
+                      >
+                        Xem lại bài làm &amp; Lời giải chi tiết
+                      </Link>
+                    )}
                     {a.locked ? (
                       <strong>{a.locked}</strong>
                     ) : a.taskType === 'webtest' ? (

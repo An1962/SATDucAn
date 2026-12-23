@@ -468,7 +468,8 @@ export async function parseDocxBuffer(buffer: Buffer, preview = false): Promise<
 
   // 2. Assemble Questions & Solutions (split at standalone "Lời giải:" section)
   const HEADER_RE = /^(?:Câu|Cau|Question)\s+(\d+)\s*[:.)\-–—]\s*(.*)$/iu;
-  const SOL_SECTION_RE = /^(?:Lời\s+giải|Loi\s+giai|Explanation|Solutions?)\s*:?\s*$/iu;
+  const SOL_SECTION_RE =
+    /^(?:(?:Phần\s+)?(?:Đáp\s*án\s*(?:&|và)\s*)?(?:Lời\s+giải|Loi\s+giai|Hướng\s+dẫn\s+giải|Huong\s+dan\s+giai)(?:\s+chi\s+tiết)?|Explanation|Solutions?)\s*:?\s*$/iu;
   const OPTION_RE = /^([A-D])\s*[.):]\s*(.*)$/u;
   const ANSWER_RE = /^(?:Đáp\s*án(?:\s*đúng)?|Dap\s*an|Correct\s*answer|Answer)\s*:\s*(.*)$/iu;
   const SKILL_RE = /^\[Phân\s*loại\]\s*(.+)$/iu;

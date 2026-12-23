@@ -1,11 +1,13 @@
 'use client';
 
 import { useEffect, useState } from 'react';
-import { useParams, useRouter } from 'next/navigation';
+import { useParams, useRouter, useSearchParams } from 'next/navigation';
 import { ExamRunnerFrame, type RunnerPayload } from '@/components/exam/ExamRunnerFrame';
 
 export default function ExamRunnerPage() {
   const params = useParams<{ assignmentId: string }>();
+  const searchParams = useSearchParams();
+  const reviewAttemptId = searchParams.get('reviewAttemptId');
   const router = useRouter();
   const [payload, setPayload] = useState<RunnerPayload | null>(null);
   const [watermarkText, setWatermarkText] = useState('');
@@ -15,11 +17,13 @@ export default function ExamRunnerPage() {
     async function startOrResume() {
       const [meRes, attRes] = await Promise.all([
         fetch('/api/auth/me'),
-        fetch('/api/attempts', {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ assignmentId: params.assignmentId }),
-        }),
+        reviewAttemptId
+          ? fetch(`/api/attempts/${encodeURIComponent(reviewAttemptId)}`)
+          : fetch('/api/attempts', {
+              method: 'POST',
+              headers: { 'Content-Type': 'application/json' },
+              body: JSON.stringify({ assignmentId: params.assignmentId }),
+            }),
       ]);
       if (meRes.ok) {
         const me = await meRes.json();
@@ -33,7 +37,7 @@ export default function ExamRunnerPage() {
       setPayload(data.runnerPayload);
     }
     startOrResume();
-  }, [params.assignmentId]);
+  }, [params.assignmentId, reviewAttemptId]);
 
   if (error) {
     return (

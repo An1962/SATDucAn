@@ -154,7 +154,17 @@ export function DashboardShell({ user, children }: { user: SessionUser; children
                       : 'hover:bg-white/10'
                   }`}
                 >
-                  Kho lỗi sai (SM-2)
+                  Kho lỗi sai
+                </Link>
+                <Link
+                  href="/student/vocab"
+                  className={`px-3 py-1.5 rounded-lg whitespace-nowrap transition ${
+                    pathname.startsWith('/student/vocab')
+                      ? 'bg-[#FFD700] text-[#003366]'
+                      : 'hover:bg-white/10'
+                  }`}
+                >
+                  Từ vựng SAT
                 </Link>
               </nav>
             )}

@@ -27,6 +27,83 @@ function canRevealAnswers(
   return false;
 }
 
+function buildReviewModules(
+  modules: Array<{
+    id: string;
+    section: string;
+    moduleIndex: number;
+    difficultyTier: string;
+    timeLimitMin: number;
+    questions: Array<{
+      id: string;
+      type: string;
+      skill: string;
+      difficulty: string;
+      stimulusHtml: string;
+      stemHtml: string;
+      optionsJson: string;
+      correctAnswer: string;
+      explPassageHtml: string;
+      explAnswerHtml: string;
+    }>;
+  }>,
+  currentModuleIndex: number,
+  module2Tier: string | null,
+  answerMap: Map<string, { userAnswer: string; isCorrect: boolean }>,
+  reveal: boolean,
+) {
+  const m1 = modules.find((m) => m.moduleIndex === 1) || modules[0];
+  const m2 =
+    currentModuleIndex >= 2
+      ? modules.find((m) => m.moduleIndex === 2 && m.difficultyTier === module2Tier) ||
+        modules.find((m) => m.moduleIndex === 2)
+      : null;
+
+  const picked = [m1, m2].filter((m): m is NonNullable<typeof m> => Boolean(m));
+
+  return picked.map((mod) => {
+    const userAnswers: Record<string, string> = {};
+    const statuses: string[] = [];
+    let correctCount = 0;
+
+    const questions = mod.questions.map((q) => {
+      const saved = answerMap.get(q.id);
+      const ans = saved?.userAnswer ?? '';
+      if (ans) userAnswers[q.id] = ans;
+      const st = !ans ? 'skipped' : saved?.isCorrect ? 'correct' : 'incorrect';
+      if (st === 'correct') correctCount++;
+      statuses.push(st);
+      return {
+        id: q.id,
+        type: q.type,
+        skill: q.skill,
+        difficulty: q.difficulty,
+        stimulus: q.stimulusHtml,
+        stem: q.stemHtml,
+        options: parseJsonSafe(q.optionsJson, { A: '', B: '', C: '', D: '' }),
+        correct: reveal ? q.correctAnswer : '',
+        explPassage: reveal ? q.explPassageHtml : '',
+        explAnswer: reveal ? q.explAnswerHtml : '',
+      };
+    });
+
+    const secLabel = mod.section === 'math' ? 'Toán học' : 'Đọc & Viết';
+    const tierLabel =
+      mod.difficultyTier && mod.difficultyTier !== 'base' ? ` (${mod.difficultyTier})` : '';
+    return {
+      moduleIndex: mod.moduleIndex,
+      section: mod.section,
+      difficultyTier: mod.difficultyTier,
+      label: `Module ${mod.moduleIndex} · ${secLabel}${tierLabel}`,
+      questions,
+      statuses,
+      userAnswers,
+      correctCount,
+      totalCount: questions.length,
+    };
+  });
+}
+
 export async function GET(_req: NextRequest, context: { params: Promise<{ id: string }> }) {
   const auth = await requireAuth();
   if (auth.error) return auth.error;
@@ -35,6 +112,7 @@ export async function GET(_req: NextRequest, context: { params: Promise<{ id: st
   const attempt = await prisma.attempt.findUnique({
     where: { id },
     include: {
+      answers: true,
       assignment: {
         include: {
           exam: {
@@ -64,28 +142,47 @@ export async function GET(_req: NextRequest, context: { params: Promise<{ id: st
     attempt.status,
   );
 
-  const firstModule = attempt.assignment.exam?.modules[0];
-  const questions = (firstModule?.questions || []).map((q) => ({
-    id: q.id,
-    type: q.type,
-    skill: q.skill,
-    difficulty: q.difficulty,
-    stimulus: q.stimulusHtml,
-    stem: q.stemHtml,
-    options: parseJsonSafe(q.optionsJson, { A: '', B: '', C: '', D: '' }),
-    correct: reveal ? q.correctAnswer : '',
-    explPassage: reveal ? q.explPassageHtml : '',
-    explAnswer: reveal ? q.explAnswerHtml : '',
-  }));
+  const modules = attempt.assignment.exam?.modules || [];
+  const answerMap = new Map(
+    attempt.answers.map((a) => [a.questionId, { userAnswer: a.userAnswer, isCorrect: a.isCorrect }]),
+  );
+  const reviewModules =
+    attempt.status !== 'in_progress'
+      ? buildReviewModules(modules, attempt.currentModuleIndex, attempt.module2Tier, answerMap, reveal)
+      : [];
+
+  const firstModule = modules[0];
+  const initialReview = reviewModules[0];
+  const questions = initialReview
+    ? initialReview.questions
+    : (firstModule?.questions || []).map((q) => ({
+        id: q.id,
+        type: q.type,
+        skill: q.skill,
+        difficulty: q.difficulty,
+        stimulus: q.stimulusHtml,
+        stem: q.stemHtml,
+        options: parseJsonSafe(q.optionsJson, { A: '', B: '', C: '', D: '' }),
+        correct: reveal ? q.correctAnswer : '',
+        explPassage: reveal ? q.explPassageHtml : '',
+        explAnswer: reveal ? q.explAnswerHtml : '',
+      }));
+
+  const savedState = parseJsonSafe<Record<string, unknown>>(attempt.stateJson, {});
+  if (initialReview) {
+    savedState.userAnswers = initialReview.userAnswers;
+  }
 
   return NextResponse.json({
-    attempt: auth.user.role === 'student' ? { ...attempt, assignment: undefined } : attempt,
+    attempt: auth.user.role === 'student' ? { ...attempt, assignment: undefined, answers: undefined } : attempt,
     allowReview: reveal,
     runnerPayload: {
       attemptId: attempt.id,
       assignmentId: attempt.assignmentId,
       answerPolicy: attempt.assignment.answerPolicy,
       mode: attempt.status === 'in_progress' ? 'exam' : 'review',
+      allowReview: reveal,
+      reviewModules,
       config: {
         title: attempt.assignment.title,
         section: firstModule?.section || 'rw',
@@ -93,7 +190,7 @@ export async function GET(_req: NextRequest, context: { params: Promise<{ id: st
         logoUrl: '',
       },
       questions,
-      savedAttempt: parseJsonSafe(attempt.stateJson, {}),
+      savedAttempt: savedState,
     },
   });
 }
@@ -385,6 +482,21 @@ export async function POST(req: NextRequest, context: { params: Promise<{ id: st
     'submitted',
   );
 
+  const allSavedAnswers = await prisma.attemptAnswer.findMany({
+    where: { attemptId: attempt.id },
+    select: { questionId: true, userAnswer: true, isCorrect: true },
+  });
+  const allAnswerMap = new Map(
+    allSavedAnswers.map((a) => [a.questionId, { userAnswer: a.userAnswer, isCorrect: a.isCorrect }]),
+  );
+  const reviewModules = buildReviewModules(
+    modules,
+    attempt.currentModuleIndex,
+    attempt.module2Tier,
+    allAnswerMap,
+    reveal,
+  );
+
   return NextResponse.json({
     summary: {
       correct: totalRawCorrect,
@@ -402,6 +514,7 @@ export async function POST(req: NextRequest, context: { params: Promise<{ id: st
           : `${totalRawCorrect} / ${totalRawGradable} câu đúng`,
     },
     allowReview: reveal,
+    reviewModules,
     questions: reveal
       ? questions.map((q) => ({
           id: q.id,

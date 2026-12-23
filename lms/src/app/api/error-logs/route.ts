@@ -38,6 +38,12 @@ export async function GET(req: NextRequest) {
           correctAnswer: true,
           explPassageHtml: true,
           explAnswerHtml: true,
+          module: {
+            select: {
+              section: true,
+              exam: { select: { id: true, title: true } },
+            },
+          },
         },
       },
     },
