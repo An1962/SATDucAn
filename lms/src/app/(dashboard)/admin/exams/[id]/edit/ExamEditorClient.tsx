@@ -167,6 +167,30 @@ export function ExamEditorClient({ examId, returnTo }: { examId: string; returnT
     }
   }
 
+  async function handleDeleteModule(modId: string, modIndex: number, qCount: number) {
+    if (!exam || exam.modules.length <= 1) return;
+    if (
+      !confirm(
+        `Xóa Module ${modIndex} (${qCount} câu hỏi)? Các module còn lại sẽ tự đánh số lại.`,
+      )
+    ) {
+      return;
+    }
+    const res = await fetch(`/api/admin/exams/${exam.id}`, {
+      method: 'PATCH',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ deleteModuleId: modId }),
+    });
+    if (res.ok) {
+      setStatus(`Đã xóa Module ${modIndex}.`);
+      setActiveModuleId('');
+      loadExam();
+    } else {
+      const d = await res.json().catch(() => ({}));
+      setStatus(d.error || 'Không thể xóa module.');
+    }
+  }
+
   async function handleSaveQuestion(data: EditableQuestionData) {
     if (!activeModule) return;
     if (data.id) {
@@ -407,6 +431,20 @@ export function ExamEditorClient({ examId, returnTo }: { examId: string; returnT
             >
               + Thêm Module
             </button>
+            {activeModule && exam.modules.length > 1 && (
+              <button
+                onClick={() =>
+                  handleDeleteModule(
+                    activeModule.id,
+                    activeModule.moduleIndex,
+                    activeModule.questions.length,
+                  )
+                }
+                className="px-3 py-2 rounded-lg border border-red-200 bg-red-50 text-red-700 text-xs font-bold hover:bg-red-100"
+              >
+                × Xóa Module {activeModule.moduleIndex}
+              </button>
+            )}
           </div>
 
           {activeModule && (

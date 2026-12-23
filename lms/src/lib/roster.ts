@@ -12,6 +12,109 @@ export function phoneKey(value: unknown) {
     .replace(/^0084|^84/, '0');
   return /^\d{9}$/.test(s) ? '0' + s : /^0\d{9}$/.test(s) ? s : '';
 }
+
+/**
+ * Strips spaces, dashes, dots, parentheses from phone input (e.g. "036 286 3856" -> "0362863856").
+ */
+export function cleanPhone(value: unknown): string | null {
+  const raw = String(value ?? '').trim();
+  if (!raw) return null;
+  const normalized = phoneKey(raw);
+  if (normalized) return normalized;
+  const compact = raw.replace(/[\s.\-()]/g, '');
+  return compact || null;
+}
+
+export interface AttendanceStudentLite {
+  id: string;
+  fullName: string;
+  email: string;
+  phone?: string | null;
+}
+
+export interface AttendanceBulkMatchResult {
+  matched: Array<{ input: string; student: AttendanceStudentLite }>;
+  ambiguous: Array<{ input: string; candidates: AttendanceStudentLite[] }>;
+  unmatched: string[];
+}
+
+/**
+ * Matches pasted attendance names (from paper/AI OCR) against a class roster.
+ * - Normalizes Vietnamese diacritics & strips numbering prefixes (e.g. "1. ", "- ").
+ * - Flags duplicate/ambiguous matches so the TA can resolve them in red!
+ */
+export function matchAttendanceNames(
+  rawText: string,
+  students: AttendanceStudentLite[],
+): AttendanceBulkMatchResult {
+  const lines = rawText
+    .split(/[\r\n,;]+/)
+    .map((line) => line.replace(/^\s*(?:\d+[.):\-\s]+|[-•*+]\s*)/, '').trim())
+    .filter(Boolean);
+
+  const normalizedRoster = students.map((s) => {
+    const fold = s.fullName
+      .normalize('NFD')
+      .replace(/[\u0300-\u036f]/g, '')
+      .toLowerCase()
+      .replace(/đ/g, 'd')
+      .replace(/[^a-z0-9\s]/g, ' ')
+      .replace(/\s+/g, ' ')
+      .trim();
+    const tokens = fold.split(' ').filter(Boolean);
+    return { student: s, fold, tokens, phone: cleanPhone(s.phone) || '' };
+  });
+
+  const matched: AttendanceBulkMatchResult['matched'] = [];
+  const ambiguous: AttendanceBulkMatchResult['ambiguous'] = [];
+  const unmatched: string[] = [];
+
+  for (const input of lines) {
+    const foldInput = input
+      .normalize('NFD')
+      .replace(/[\u0300-\u036f]/g, '')
+      .toLowerCase()
+      .replace(/đ/g, 'd')
+      .replace(/[^a-z0-9\s]/g, ' ')
+      .replace(/\s+/g, ' ')
+      .trim();
+    if (!foldInput) continue;
+
+    const inputPhone = cleanPhone(input) || '';
+    let hits = inputPhone
+      ? normalizedRoster.filter((r) => r.phone && r.phone === inputPhone)
+      : [];
+
+    // 1. Exact full-name match
+    if (hits.length === 0) {
+      hits = normalizedRoster.filter((r) => r.fold === foldInput);
+    }
+
+    // 2. Suffix match (e.g. "Bảo An" matches "Trần Bảo An", or "An" matches last token)
+    if (hits.length === 0) {
+      hits = normalizedRoster.filter(
+        (r) =>
+          r.fold.endsWith(' ' + foldInput) ||
+          (foldInput.indexOf(' ') === -1 && r.tokens[r.tokens.length - 1] === foldInput),
+      );
+    }
+
+    // 3. Substring containment fallback
+    if (hits.length === 0) {
+      hits = normalizedRoster.filter((r) => r.fold.includes(foldInput));
+    }
+
+    if (hits.length === 1) {
+      matched.push({ input, student: hits[0].student });
+    } else if (hits.length > 1) {
+      ambiguous.push({ input, candidates: hits.map((h) => h.student) });
+    } else {
+      unmatched.push(input);
+    }
+  }
+
+  return { matched, ambiguous, unmatched };
+}
 export function parseContact(raw: Record<string, unknown>) {
   const keys = Object.entries(raw).map(([k, v]) => [normalized(k), String(v ?? '').trim()]);
   const find = (...names: string[]) => keys.find(([k]) => names.includes(k))?.[1] || '';

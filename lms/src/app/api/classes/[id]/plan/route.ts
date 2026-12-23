@@ -14,6 +14,7 @@ export async function GET(req: Request, ctx: Context) {
         id: true,
         fullName: true,
         email: true,
+        phone: true,
         parentName: true,
         parentPhone: true,
         parentEmail: true,

@@ -36,7 +36,7 @@ export async function GET(req: NextRequest, context: { params: Promise<{ id: str
         where: { memberRole: 'student' },
         include: {
           user: {
-            select: { id: true, fullName: true, email: true, parentEmail: true, parentPhone: true },
+            select: { id: true, fullName: true, email: true, phone: true, parentEmail: true, parentPhone: true },
           },
         },
         orderBy: { joinedAt: 'asc' },

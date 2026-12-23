@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from 'next/server';
 import bcrypt from 'bcryptjs';
 import { prisma } from '@/lib/db';
 import { requireRole } from '@/lib/auth';
+import { cleanPhone } from '@/lib/roster';
 
 export async function POST(req: NextRequest, context: { params: Promise<{ id: string }> }) {
   const auth = await requireRole(['admin', 'ta']);
@@ -16,7 +17,7 @@ export async function POST(req: NextRequest, context: { params: Promise<{ id: st
     const fullName = String(body?.fullName || '').trim();
     const memberRole = body?.memberRole === 'ta' ? 'ta' : 'student';
     const parentEmail = body?.parentEmail ? String(body.parentEmail).trim() : null;
-    const parentPhone = body?.parentPhone ? String(body.parentPhone).trim() : null;
+    const parentPhone = cleanPhone(body?.parentPhone);
 
     if (memberRole === 'ta' && auth.user.role !== 'admin')
       return NextResponse.json({ error: 'Chỉ quản trị viên được gán trợ giảng.' }, { status: 403 });

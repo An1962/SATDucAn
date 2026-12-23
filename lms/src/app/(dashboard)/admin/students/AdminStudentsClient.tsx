@@ -349,8 +349,8 @@ export function AdminStudentsClient() {
                 />
                 <input
                   value={phone}
-                  onChange={(e) => setPhone(e.target.value)}
-                  placeholder="SĐT học viên"
+                  onChange={(e) => setPhone(e.target.value.replace(/[\s.\-()]/g, ''))}
+                  placeholder="SĐT học viên (không dấu cách, VD: 0362863856)"
                   className="px-3 py-2 border border-slate-300 rounded-lg text-sm"
                 />
               </div>
@@ -370,8 +370,8 @@ export function AdminStudentsClient() {
                 />
                 <input
                   value={parentPhone}
-                  onChange={(e) => setParentPhone(e.target.value)}
-                  placeholder="SĐT phụ huynh"
+                  onChange={(e) => setParentPhone(e.target.value.replace(/[\s.\-()]/g, ''))}
+                  placeholder="SĐT phụ huynh (không dấu cách)"
                   className="px-3 py-2 border border-slate-300 rounded-lg text-sm"
                 />
               </div>

@@ -4,6 +4,7 @@ type Person = {
   id: string;
   fullName: string;
   email: string;
+  phone?: string | null;
   parentName: string;
   parentEmail: string;
   parentPhone: string;
@@ -79,16 +80,22 @@ export function ClassPlan({ id, refresh }: { id: string; refresh: () => void }) 
   const options = plan.options.filter((a) =>
     (a.course + ' ' + a.title).toLowerCase().includes(filter.trim().toLowerCase()),
   );
-  const people = plan.students.filter((s) =>
-    (s.fullName + ' ' + s.email).toLowerCase().includes(query.toLowerCase()),
-  );
+  const people = plan.students.filter((s) => {
+    const qCompact = query.replace(/[\s.\-()]/g, '').toLowerCase();
+    const qLower = query.toLowerCase();
+    return (
+      (s.fullName + ' ' + s.email).toLowerCase().includes(qLower) ||
+      (s.phone || '').replace(/[\s.\-()]/g, '').toLowerCase().includes(qCompact) ||
+      (s.parentPhone || '').replace(/[\s.\-()]/g, '').toLowerCase().includes(qCompact)
+    );
+  });
   return (
     <fieldset disabled={busy} className="panel space-y-4 min-w-0">
       <div className="bar">
         <strong>{members.size} học viên</strong>
         <input
           className="border p-2 rounded-lg"
-          placeholder="Tìm theo tên hoặc email"
+          placeholder="Tìm theo tên, SĐT hoặc email"
           value={query}
           onChange={(e) => search(e.target.value)}
         />
@@ -177,21 +184,26 @@ export function ClassPlan({ id, refresh }: { id: string; refresh: () => void }) 
           Thêm vào lớp
         </button>
       </details>
-      <details>
-        <summary>Phân quyền khóa học cho lớp</summary>
-        {plan.courses.map((c) => (
-          <label className="block py-2" key={c.id}>
-            <input
-              type="checkbox"
-              checked={c.isFree || grants.includes(c.id)}
-              disabled={c.isFree}
-              onChange={() => grant(toggle(grants, c.id))}
-            />{' '}
-            {c.title} {c.isFree ? '· Miễn phí' : ''}
-          </label>
-        ))}
+      <details open>
+        <summary className="font-bold cursor-pointer">
+          Phân quyền khóa học cho lớp ({grants.length} khóa có phí được cấp)
+        </summary>
+        <div className="grid sm:grid-cols-2 gap-1.5 my-2">
+          {plan.courses.map((c) => (
+            <label className="flex items-center gap-2 py-1.5 px-2.5 rounded-lg border border-slate-200 bg-slate-50 text-sm cursor-pointer" key={c.id}>
+              <input
+                type="checkbox"
+                checked={c.isFree || grants.includes(c.id)}
+                disabled={c.isFree}
+                onChange={() => grant(toggle(grants, c.id))}
+              />
+              <span className="font-medium">{c.title}</span>
+              {c.isFree && <span className="text-xs text-emerald-700 font-bold">· Miễn phí</span>}
+            </label>
+          ))}
+        </div>
         <button className="action" onClick={() => save('grant', { ids: grants })}>
-          Lưu quyền học
+          Lưu phân quyền khóa học của lớp
         </button>
       </details>
       <details>

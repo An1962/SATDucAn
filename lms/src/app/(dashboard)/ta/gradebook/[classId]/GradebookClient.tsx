@@ -1,7 +1,8 @@
 'use client';
 
-import { useEffect, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { scoreText, isComplete } from '@/lib/sat/marks';
+import { matchAttendanceNames, type AttendanceBulkMatchResult } from '@/lib/roster';
 import { useRouter } from 'next/navigation';
 import { EmailReportActions } from '@/components/reports/EmailReportActions';
 
@@ -9,6 +10,7 @@ interface StudentRow {
   id: string;
   fullName: string;
   email: string;
+  phone?: string | null;
   parentEmail: string | null;
 }
 
@@ -55,7 +57,61 @@ export function GradebookClient({ classId }: { classId: string }) {
     [dirty, mark] = useState(false),
     [frozen, freeze] = useState(false),
     [refreshScores, refresh] = useState(false),
-    [filter, search] = useState('');
+    [filter, search] = useState(''),
+    [courseFilter, setCourseFilter] = useState('all');
+
+  // Bulk AI / paper attendance matcher
+  const [bulkNames, setBulkNames] = useState('');
+  const [bulkMode, setBulkMode] = useState<'offline' | 'online' | 'late' | 'absent_excused' | 'absent_unexcused'>('offline');
+  const [bulkResult, setBulkResult] = useState<AttendanceBulkMatchResult | null>(null);
+  const ambiguousStudentIds = useMemo(() => {
+    const s = new Set<string>();
+    for (const amb of bulkResult?.ambiguous || []) {
+      for (const c of amb.candidates) s.add(c.id);
+    }
+    return s;
+  }, [bulkResult]);
+
+  const courseNames = useMemo(
+    () => Array.from(new Set(columns.map((c) => c.course).filter(Boolean))).sort(),
+    [columns],
+  );
+
+  function applyAttendanceForStudent(
+    studentId: string,
+    mode: typeof bulkMode,
+  ) {
+    const statusMap: Record<typeof bulkMode, string> = {
+      offline: 'present',
+      online: 'present',
+      late: 'late',
+      absent_excused: 'absent_excused',
+      absent_unexcused: 'absent_unexcused',
+    };
+    const noteText = mode === 'online' ? 'Online' : mode === 'offline' ? 'Offline' : '';
+    mark(true);
+    setAttendanceDraft((prev) => ({
+      ...prev,
+      [studentId]: {
+        status: statusMap[mode],
+        note: noteText || prev[studentId]?.note || '',
+      },
+    }));
+  }
+
+  function handleRunBulkAttendance() {
+    if (!bulkNames.trim()) return;
+    const res = matchAttendanceNames(bulkNames, students);
+    setBulkResult(res);
+    for (const m of res.matched) {
+      applyAttendanceForStudent(m.student.id, bulkMode);
+    }
+    setStatusMsg(
+      `Đã tự động tick ${res.matched.length} học sinh` +
+        (res.ambiguous.length ? ` · ${res.ambiguous.length} tên bị trùng (tô đỏ cần chọn)` : '') +
+        (res.unmatched.length ? ` · ${res.unmatched.length} tên chưa khớp` : ''),
+    );
+  }
   const [preview, view] = useState('');
   const [attendanceDraft, setAttendanceDraft] = useState<Record<string, { status: string; note: string }>>(
     {},
@@ -426,14 +482,154 @@ export function GradebookClient({ classId }: { classId: string }) {
           {students.filter((s) => !s.parentEmail).length} thiếu email PH
         </span>
       </div>
+      {/* Bulk Attendance Matcher (AI / Paper) */}
       <details className="panel">
-        <summary>Chọn bài cần chấm · {assignments.length} bài</summary>
-        <div className="bar mt-2">
+        <summary className="font-bold cursor-pointer text-[#003366]">
+          Nhập hàng loạt điểm danh từ danh sách tên (giấy / AI) — tự nhận diện &amp; tô đỏ trùng tên
+        </summary>
+        <div className="mt-3 space-y-3 text-xs">
+          <div className="flex flex-wrap items-center gap-2">
+            <label className="font-bold text-slate-700">Trạng thái áp dụng:</label>
+            <select
+              value={bulkMode}
+              onChange={(e) => setBulkMode(e.target.value as typeof bulkMode)}
+              className="px-3 py-1.5 border border-slate-300 rounded-lg bg-white font-semibold"
+            >
+              <option value="offline">Có mặt (Offline)</option>
+              <option value="online">Có mặt (Online)</option>
+              <option value="late">Đi muộn</option>
+              <option value="absent_excused">Nghỉ có phép</option>
+              <option value="absent_unexcused">Nghỉ không phép</option>
+            </select>
+            <button
+              type="button"
+              disabled={!bulkNames.trim() || saving}
+              onClick={handleRunBulkAttendance}
+              className="px-4 py-1.5 rounded-lg bg-[#004488] text-white font-bold hover:bg-[#003366] disabled:opacity-40 cursor-pointer"
+            >
+              Tự nhận diện &amp; Tick điểm danh
+            </button>
+            {bulkResult && (
+              <button
+                type="button"
+                onClick={() => {
+                  setBulkResult(null);
+                  setBulkNames('');
+                }}
+                className="px-3 py-1.5 rounded-lg border border-slate-200 text-slate-600 font-bold cursor-pointer"
+              >
+                Xóa kết quả lọc
+              </button>
+            )}
+          </div>
+          <textarea
+            rows={4}
+            value={bulkNames}
+            onChange={(e) => setBulkNames(e.target.value)}
+            placeholder="Dán danh sách tên từ giấy / AI (mỗi dòng 1 học sinh, VD:&#10;1. Trần Bảo An&#10;2. Nguyễn Minh Anh)"
+            className="w-full px-3 py-2 border border-slate-300 rounded-lg font-mono text-xs"
+          />
+
+          {bulkResult && (
+            <div className="grid grid-cols-1 md:grid-cols-3 gap-3 pt-1">
+              <div className="p-3 rounded-lg bg-emerald-50 border border-emerald-200 space-y-1">
+                <div className="font-bold text-emerald-800">
+                  ✓ Đã tự động tick ({bulkResult.matched.length})
+                </div>
+                {bulkResult.matched.map((m, i) => (
+                  <div key={i} className="text-emerald-900">
+                    {m.input} → <b>{m.student.fullName}</b>
+                  </div>
+                ))}
+              </div>
+
+              <div className="p-3 rounded-lg bg-red-50 border-2 border-red-400 space-y-2">
+                <div className="font-black text-red-700">
+                  ⚠ Trùng tên cần chọn tay ({bulkResult.ambiguous.length})
+                </div>
+                {bulkResult.ambiguous.length === 0 ? (
+                  <div className="text-slate-500">Không có học sinh trùng tên.</div>
+                ) : (
+                  bulkResult.ambiguous.map((amb, i) => (
+                    <div key={i} className="p-2 rounded bg-white border border-red-200 space-y-1">
+                      <div className="font-bold text-red-700">“{amb.input}” khớp {amb.candidates.length} em:</div>
+                      {amb.candidates.map((c) => (
+                        <button
+                          key={c.id}
+                          type="button"
+                          onClick={() => {
+                            applyAttendanceForStudent(c.id, bulkMode);
+                            setBulkResult((prev) =>
+                              prev
+                                ? {
+                                    ...prev,
+                                    matched: [...prev.matched, { input: amb.input, student: c }],
+                                    ambiguous: prev.ambiguous.filter((_, idx) => idx !== i),
+                                  }
+                                : null,
+                            );
+                          }}
+                          className="block w-full text-left px-2 py-1 rounded bg-red-50 hover:bg-red-100 text-red-900 font-semibold cursor-pointer"
+                        >
+                          ✓ Chọn {c.fullName} ({c.phone || c.email})
+                        </button>
+                      ))}
+                    </div>
+                  ))
+                )}
+              </div>
+
+              <div className="p-3 rounded-lg bg-amber-50 border border-amber-200 space-y-1">
+                <div className="font-bold text-amber-800">
+                  ? Chưa tìm thấy trong lớp ({bulkResult.unmatched.length})
+                </div>
+                {bulkResult.unmatched.map((u, i) => (
+                  <div key={i} className="text-amber-900">
+                    • {u}
+                  </div>
+                ))}
+              </div>
+            </div>
+          )}
+        </div>
+      </details>
+
+      <details className="panel" open={!frozen}>
+        <summary className="font-bold cursor-pointer text-[#003366]">
+          Chọn bài cần chấm theo Khóa học · Đang chọn {assignments.length} bài (tự đổ điểm Webtest)
+        </summary>
+        <div className="bar mt-3 flex-wrap">
+          <select
+            value={courseFilter}
+            onChange={(e) => setCourseFilter(e.target.value)}
+            className="px-3 py-1.5 border border-slate-300 rounded-lg text-xs bg-white font-semibold"
+          >
+            <option value="all">Tất cả khóa học ({columns.length} bài)</option>
+            {courseNames.map((cn) => (
+              <option key={cn} value={cn}>
+                Khóa: {cn}
+              </option>
+            ))}
+          </select>
           <input
-            placeholder="Lọc bài hoặc khóa học"
+            placeholder="Tìm tên bài tập / đề thi..."
             value={filter}
             onChange={(e) => search(e.target.value)}
+            className="px-3 py-1.5 border border-slate-300 rounded-lg text-xs"
           />
+          {courseFilter !== 'all' && (
+            <button
+              className="quiet"
+              disabled={saving}
+              onClick={() => {
+                mark(true);
+                const inCourse = columns.filter((c) => c.course === courseFilter).map((c) => c.id);
+                select(Array.from(new Set([...picked, ...inCourse])));
+              }}
+            >
+              Chọn hết bài trong khóa này
+            </button>
+          )}
           <button
             className="quiet"
             disabled={saving}
@@ -455,11 +651,18 @@ export function GradebookClient({ classId }: { classId: string }) {
             Bỏ chọn hết
           </button>
         </div>
-        <div className="grid md:grid-cols-2 gap-2 my-3">
+        <div className="grid md:grid-cols-2 gap-2 my-3 max-h-60 overflow-y-auto">
           {columns
-            .filter((c) => (c.course + ' ' + c.title).toLowerCase().includes(filter.toLowerCase()))
+            .filter(
+              (c) =>
+                (courseFilter === 'all' || c.course === courseFilter) &&
+                (c.course + ' ' + c.title).toLowerCase().includes(filter.toLowerCase()),
+            )
             .map((c) => (
-              <label key={c.id}>
+              <label
+                key={c.id}
+                className="flex items-center gap-2 p-2 rounded-lg border border-slate-200 bg-slate-50 text-xs cursor-pointer"
+              >
                 <input
                   type="checkbox"
                   disabled={saving}
@@ -468,8 +671,20 @@ export function GradebookClient({ classId }: { classId: string }) {
                   onChange={(e) =>
                     select(e.target.checked ? [...picked, c.id] : picked.filter((x) => x !== c.id))
                   }
-                />{' '}
-                {c.course} · {c.title}
+                />
+                <span className="font-semibold text-slate-800 flex-1">
+                  <span className="text-slate-500">{c.course} · </span>
+                  {c.title}
+                </span>
+                <span
+                  className={`px-1.5 py-0.5 rounded text-[10px] font-bold ${
+                    c.taskType === 'webtest'
+                      ? 'bg-blue-100 text-blue-800'
+                      : 'bg-amber-100 text-amber-800'
+                  }`}
+                >
+                  {c.taskType === 'webtest' ? 'Tự đổ điểm' : 'Manual'}
+                </span>
               </label>
             ))}
         </div>
@@ -503,12 +718,30 @@ export function GradebookClient({ classId }: { classId: string }) {
                   </td>
                 </tr>
               )}
-              {students.map((stu, idx) => (
-                <tr key={stu.id} className={idx % 2 === 0 ? 'bg-white' : 'bg-slate-50'}>
+              {students.map((stu, idx) => {
+                const isAmbiguous = ambiguousStudentIds.has(stu.id);
+                return (
+                <tr
+                  key={stu.id}
+                  className={
+                    isAmbiguous
+                      ? 'bg-red-100/90 ring-1 ring-inset ring-red-400'
+                      : idx % 2 === 0
+                        ? 'bg-white'
+                        : 'bg-slate-50'
+                  }
+                >
                   <td className="p-3 border-t border-r border-slate-200 sticky left-0 bg-inherit font-bold text-slate-900">
-                    {stu.fullName}
-                    <div className="text-[11px] font-normal text-slate-400">
-                      {stu.email}
+                    <div className="flex items-center gap-1.5">
+                      <span>{stu.fullName}</span>
+                      {isAmbiguous && (
+                        <span className="px-1.5 py-0.5 rounded bg-red-600 text-white text-[10px] font-black">
+                          TRÙNG TÊN
+                        </span>
+                      )}
+                    </div>
+                    <div className="text-[11px] font-normal text-slate-500">
+                      {stu.phone ? `${stu.phone} · ` : ''}{stu.email}
                       <br />
                       {stu.parentEmail || 'Thiếu email PH'}
                     </div>
@@ -621,7 +854,8 @@ export function GradebookClient({ classId }: { classId: string }) {
                     );
                   })}
                 </tr>
-              ))}
+                );
+              })}
             </tbody>
           </table>
         </fieldset>

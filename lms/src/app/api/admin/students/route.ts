@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from 'next/server';
 import bcrypt from 'bcryptjs';
 import { prisma } from '@/lib/db';
 import { requireRole } from '@/lib/auth';
+import { cleanPhone } from '@/lib/roster';
 
 export async function GET(req: NextRequest) {
   const auth = await requireRole(['admin', 'ta']);
@@ -20,7 +21,13 @@ export async function GET(req: NextRequest) {
   }
 
   if (q) {
-    whereClause.OR = [{ fullName: { contains: q } }, { email: { contains: q } }, { phone: { contains: q } }];
+    const compactPhone = cleanPhone(q);
+    whereClause.OR = [
+      { fullName: { contains: q } },
+      { email: { contains: q } },
+      { phone: { contains: compactPhone || q } },
+      { parentPhone: { contains: compactPhone || q } },
+    ];
   }
 
   const [students, classes, courses] = await Promise.all([
@@ -73,8 +80,8 @@ export async function POST(req: NextRequest) {
       .toLowerCase();
     const password = String(body?.password || '');
     if (password.length < 8) return NextResponse.json({ error: 'Mật khẩu cần từ 8 ký tự.' }, { status: 400 });
-    const phone = body?.phone ? String(body.phone).trim() : null;
-    const parentPhone = body?.parentPhone ? String(body.parentPhone).trim() : null;
+    const phone = cleanPhone(body?.phone);
+    const parentPhone = cleanPhone(body?.parentPhone);
     const parentEmail = body?.parentEmail ? String(body.parentEmail).trim() : null;
     const targetScore = body?.targetScore ? Number(body.targetScore) : null;
     const classId = body?.classId ? String(body.classId).trim() : '';

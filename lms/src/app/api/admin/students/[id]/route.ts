@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from 'next/server';
 import bcrypt from 'bcryptjs';
 import { prisma } from '@/lib/db';
 import { requireRole } from '@/lib/auth';
+import { cleanPhone } from '@/lib/roster';
 
 export async function GET(_req: NextRequest, context: { params: Promise<{ id: string }> }) {
   const auth = await requireRole(['admin', 'ta']);
@@ -83,9 +84,9 @@ export async function PATCH(req: NextRequest, context: { params: Promise<{ id: s
         where: { id },
         data: {
           fullName: String(body?.fullName || '').trim() || undefined,
-          phone: body?.phone != null ? String(body.phone).trim() || null : undefined,
+          phone: body?.phone != null ? cleanPhone(body.phone) : undefined,
           parentName: body?.parentName == null ? undefined : String(body.parentName).trim() || null,
-          parentPhone: body?.parentPhone != null ? String(body.parentPhone).trim() || null : undefined,
+          parentPhone: body?.parentPhone != null ? cleanPhone(body.parentPhone) : undefined,
           parentEmail: body?.parentEmail != null ? String(body.parentEmail).trim() || null : undefined,
           targetScore: body?.targetScore ? Number(body.targetScore) : null,
         },

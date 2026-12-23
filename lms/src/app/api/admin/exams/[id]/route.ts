@@ -113,6 +113,28 @@ export async function PATCH(
       }
     }
 
+    if (body?.deleteModuleId) {
+      const delId = String(body.deleteModuleId);
+      const currentMods = await tx.examModule.findMany({
+        where: { examId: id },
+        orderBy: { moduleIndex: 'asc' },
+        select: { id: true },
+      });
+      if (currentMods.length <= 1) {
+        throw new Error('Đề thi phải có ít nhất 1 module.');
+      }
+      if (currentMods.some((m) => m.id === delId)) {
+        await tx.examModule.delete({ where: { id: delId } });
+        const remaining = currentMods.filter((m) => m.id !== delId);
+        for (let i = 0; i < remaining.length; i++) {
+          await tx.examModule.update({
+            where: { id: remaining[i].id },
+            data: { moduleIndex: i + 1 },
+          });
+        }
+      }
+    }
+
     if (body?.addModule) {
       const modCount = await tx.examModule.count({ where: { examId: id } });
       await tx.examModule.create({

@@ -48,6 +48,10 @@ export function AdminClassesClient() {
 
   // Add member form
   const [selectedClassId, setSelectedClassId] = useState('');
+  const [memberMode, setMemberMode] = useState<'pick' | 'create'>('pick');
+  const [studentSearch, setStudentSearch] = useState('');
+  const [studentPool, setStudentPool] = useState<Array<{ id: string; fullName: string; email: string; phone: string | null }>>([]);
+  const [pickedStudentIds, setPickedStudentIds] = useState<string[]>([]);
   const [memberEmail, setMemberEmail] = useState('');
   const [memberName, setMemberName] = useState('');
   const [memberRole, setMemberRole] = useState<'student' | 'ta'>('student');
@@ -83,6 +87,37 @@ export function AdminClassesClient() {
     refreshAll();
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
+
+  useEffect(() => {
+    const q = studentSearch.trim();
+    const timer = setTimeout(() => {
+      fetch('/api/admin/students' + (q ? '?q=' + encodeURIComponent(q) : ''))
+        .then((r) => (r.ok ? r.json() : null))
+        .then((d) => {
+          if (d?.students) setStudentPool(d.students);
+        })
+        .catch(() => {});
+    }, 200);
+    return () => clearTimeout(timer);
+  }, [studentSearch]);
+
+  async function handleAddPickedStudents() {
+    if (!selectedClassId || !pickedStudentIds.length) return;
+    const res = await fetch(`/api/classes/${selectedClassId}/plan`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ op: 'add', ids: pickedStudentIds }),
+    });
+    if (res.ok) {
+      setStatusMsg(`Đã thêm ${pickedStudentIds.length} học sinh vào lớp!`);
+      setPickedStudentIds([]);
+      refreshPlan((n) => n + 1);
+      refreshAll();
+    } else {
+      const d = await res.json().catch(() => ({}));
+      setStatusMsg(d.error || 'Không thể thêm học sinh.');
+    }
+  }
 
   async function handleCreateClass(e: React.FormEvent) {
     e.preventDefault();
@@ -245,11 +280,27 @@ export function AdminClassesClient() {
         </form>
 
         {/* Form 2: Add Member */}
-        <form
-          onSubmit={handleAddMember}
-          className="bg-white p-5 rounded-xl border border-slate-200 shadow-sm space-y-3"
-        >
-          <h2 className="font-bold text-slate-800">2. Thêm Học sinh / Trợ giảng</h2>
+        <div className="bg-white p-5 rounded-xl border border-slate-200 shadow-sm space-y-3">
+          <div className="flex items-center justify-between gap-2">
+            <h2 className="font-bold text-slate-800">2. Thêm Học sinh / Trợ giảng</h2>
+            <div className="flex gap-1 text-[11px] font-bold">
+              <button
+                type="button"
+                onClick={() => setMemberMode('pick')}
+                className={`px-2 py-1 rounded ${memberMode === 'pick' ? 'bg-[#003366] text-white' : 'bg-slate-100 text-slate-600'}`}
+              >
+                Chọn sẵn
+              </button>
+              <button
+                type="button"
+                onClick={() => setMemberMode('create')}
+                className={`px-2 py-1 rounded ${memberMode === 'create' ? 'bg-[#003366] text-white' : 'bg-slate-100 text-slate-600'}`}
+              >
+                Nhập mới / TA
+              </button>
+            </div>
+          </div>
+
           <select
             value={selectedClassId}
             onChange={(e) => setSelectedClassId(e.target.value)}
@@ -261,56 +312,110 @@ export function AdminClassesClient() {
               </option>
             ))}
           </select>
-          <div className="grid grid-cols-2 gap-2">
-            <input
-              required
-              type="email"
-              value={memberEmail}
-              onChange={(e) => setMemberEmail(e.target.value)}
-              placeholder="Email thành viên"
-              className="w-full px-3 py-2 border border-slate-300 rounded-lg text-sm"
-            />
-            <select
-              value={memberRole}
-              onChange={(e) => setMemberRole(e.target.value as 'student' | 'ta')}
-              className="w-full px-3 py-2 border border-slate-300 rounded-lg text-sm bg-white"
-            >
-              <option value="student">Học sinh</option>
-              <option value="ta">Trợ giảng</option>
-            </select>
-          </div>
-          <input
-            className="control w-full"
-            type="password"
-            autoComplete="new-password"
-            placeholder="Mật khẩu nếu tạo mới (ít nhất 8 ký tự)"
-            name="newPassword"
-          />
-          <input
-            value={memberName}
-            onChange={(e) => setMemberName(e.target.value)}
-            placeholder="Họ tên (bắt buộc nếu tạo mới)"
-            className="w-full px-3 py-2 border border-slate-300 rounded-lg text-sm"
-          />
-          <div className="grid grid-cols-2 gap-2">
-            <input
-              type="email"
-              value={parentEmail}
-              onChange={(e) => setParentEmail(e.target.value)}
-              placeholder="Email phụ huynh"
-              className="w-full px-3 py-2 border border-slate-300 rounded-lg text-sm"
-            />
-            <input
-              value={parentPhone}
-              onChange={(e) => setParentPhone(e.target.value)}
-              placeholder="SĐT phụ huynh"
-              className="w-full px-3 py-2 border border-slate-300 rounded-lg text-sm"
-            />
-          </div>
-          <button className="w-full py-2 rounded-lg bg-emerald-600 text-white font-bold text-sm hover:bg-emerald-700 cursor-pointer">
-            Thêm vào lớp
-          </button>
-        </form>
+
+          {memberMode === 'pick' ? (
+            <div className="space-y-2.5">
+              <input
+                value={studentSearch}
+                onChange={(e) => setStudentSearch(e.target.value)}
+                placeholder="Tìm học sinh theo tên, SĐT hoặc email..."
+                className="w-full px-3 py-2 border border-slate-300 rounded-lg text-sm"
+              />
+              <div className="max-h-44 overflow-y-auto border border-slate-200 rounded-lg divide-y divide-slate-100 text-xs">
+                {studentPool.length === 0 ? (
+                  <div className="p-3 text-slate-400 text-center">Không tìm thấy học sinh phù hợp.</div>
+                ) : (
+                  studentPool.slice(0, 30).map((st) => {
+                    const checked = pickedStudentIds.includes(st.id);
+                    return (
+                      <label
+                        key={st.id}
+                        className={`flex items-start gap-2 p-2 cursor-pointer hover:bg-slate-50 ${checked ? 'bg-blue-50/70' : ''}`}
+                      >
+                        <input
+                          type="checkbox"
+                          checked={checked}
+                          onChange={() =>
+                            setPickedStudentIds((prev) =>
+                              prev.includes(st.id) ? prev.filter((x) => x !== st.id) : [...prev, st.id],
+                            )
+                          }
+                          className="mt-0.5"
+                        />
+                        <div className="min-w-0">
+                          <div className="font-bold text-slate-800 truncate">{st.fullName}</div>
+                          <div className="text-[11px] text-slate-500 truncate">
+                            {st.phone || 'Chưa có SĐT'} · {st.email}
+                          </div>
+                        </div>
+                      </label>
+                    );
+                  })
+                )}
+              </div>
+              <button
+                type="button"
+                disabled={!pickedStudentIds.length}
+                onClick={handleAddPickedStudents}
+                className="w-full py-2 rounded-lg bg-emerald-600 text-white font-bold text-sm hover:bg-emerald-700 disabled:opacity-40 cursor-pointer"
+              >
+                Thêm {pickedStudentIds.length || ''} học sinh đã chọn vào lớp
+              </button>
+            </div>
+          ) : (
+            <form onSubmit={handleAddMember} className="space-y-2.5">
+              <div className="grid grid-cols-2 gap-2">
+                <input
+                  required
+                  type="email"
+                  value={memberEmail}
+                  onChange={(e) => setMemberEmail(e.target.value)}
+                  placeholder="Email thành viên"
+                  className="w-full px-3 py-2 border border-slate-300 rounded-lg text-sm"
+                />
+                <select
+                  value={memberRole}
+                  onChange={(e) => setMemberRole(e.target.value as 'student' | 'ta')}
+                  className="w-full px-3 py-2 border border-slate-300 rounded-lg text-sm bg-white"
+                >
+                  <option value="student">Học sinh</option>
+                  <option value="ta">Trợ giảng</option>
+                </select>
+              </div>
+              <input
+                className="control w-full"
+                type="password"
+                autoComplete="new-password"
+                placeholder="Mật khẩu nếu tạo mới (ít nhất 8 ký tự)"
+                name="newPassword"
+              />
+              <input
+                value={memberName}
+                onChange={(e) => setMemberName(e.target.value)}
+                placeholder="Họ tên (bắt buộc nếu tạo mới)"
+                className="w-full px-3 py-2 border border-slate-300 rounded-lg text-sm"
+              />
+              <div className="grid grid-cols-2 gap-2">
+                <input
+                  type="email"
+                  value={parentEmail}
+                  onChange={(e) => setParentEmail(e.target.value)}
+                  placeholder="Email phụ huynh"
+                  className="w-full px-3 py-2 border border-slate-300 rounded-lg text-sm"
+                />
+                <input
+                  value={parentPhone}
+                  onChange={(e) => setParentPhone(e.target.value.replace(/[\s.\-()]/g, ''))}
+                  placeholder="SĐT PH (vd: 0362863856)"
+                  className="w-full px-3 py-2 border border-slate-300 rounded-lg text-sm"
+                />
+              </div>
+              <button className="w-full py-2 rounded-lg bg-emerald-600 text-white font-bold text-sm hover:bg-emerald-700 cursor-pointer">
+                Thêm vào lớp
+              </button>
+            </form>
+          )}
+        </div>
 
         {/* Form 3: Assign Homework */}
         <form
