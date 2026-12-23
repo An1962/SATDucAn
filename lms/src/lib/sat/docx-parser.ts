@@ -563,13 +563,15 @@ export async function parseDocxBuffer(buffer: Buffer, preview = false): Promise<
           const letter = om[1] as 'A' | 'B' | 'C' | 'D';
           currentQ.type = 'mcq';
           currentQ._hasOptions = true;
-          const optHtml = blk.html
+          let optHtml = blk.html
             .replace(/^<p><u>([A-D][.):]?)<\/u>/, '<p>$1')
             .replace(/^(<p>(?:\s*<[^>]+>)*\s*)[A-D]\s*[.):]\s*(?:<\/u>\s*)?/u, '$1');
-          currentQ.options[letter] = optHtml;
           if (blk.underlinedOptionLetter === letter) {
             currentQ.correct = letter;
+            // Strip answer-key underline so students never see underlined correct choices
+            optHtml = optHtml.replace(/<\/?u\b[^>]*>/gi, '');
           }
+          currentQ.options[letter] = optHtml;
           continue;
         }
       }

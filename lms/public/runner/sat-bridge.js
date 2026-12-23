@@ -47,6 +47,7 @@
     'body.lms-runner .sat-option.selected { border: 2px solid #004488 !important; background: #eff6ff !important; box-shadow: 0 0 0 1px rgba(0,68,136,0.12); }',
     'body.lms-runner .sat-option.correct-answer { border: 2px solid #059669 !important; background: #ecfdf5 !important; }',
     'body.lms-runner .sat-option.wrong-answer { border: 2px solid #dc2626 !important; background: #fef2f2 !important; }',
+    'body.lms-runner .sat-option .opt-text-body u { text-decoration: none !important; }',
     'body.lms-runner .sat-circle { font-family: "Inter", system-ui, sans-serif !important; font-weight: 700 !important; font-size: 0.85rem !important; }',
     'body.lms-runner #expl-answer-box, body.lms-runner #expl-passage-box { border-radius: 12px !important; padding: 1rem 1.25rem !important; }',
     'body.lms-runner table.da-imported-table, body.lms-runner .student-content table { border-collapse: collapse; margin: 1rem auto; color: #0f172a; background: #ffffff; font-variant-numeric: tabular-nums; width: auto; min-width: 55%; }',
