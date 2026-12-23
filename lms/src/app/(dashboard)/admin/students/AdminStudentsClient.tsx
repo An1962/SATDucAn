@@ -20,6 +20,8 @@ interface StudentRow {
 
 const TABS = [
   { key: 'all', label: 'Tất cả' },
+  { key: 'has_parent_email', label: '✓ Đủ email PH' },
+  { key: 'missing_parent_email', label: '⚠ Thiếu email PH' },
   { key: 'self_registered', label: 'Tự đăng ký (/diagnostic)' },
   { key: 'admin_created', label: 'Admin tạo / Import' },
   { key: 'locked', label: 'Đang bị khóa' },
@@ -33,6 +35,12 @@ export function AdminStudentsClient() {
   const [courses, setCourses] = useState<Array<{ id: string; title: string }>>([]);
   const [statusMsg, setStatusMsg] = useState('');
   const [showCreateModal, setShowCreateModal] = useState(false);
+
+  // Bulk selection & toolbar state
+  const [selectedIds, setSelectedIds] = useState<string[]>([]);
+  const [bulkClassId, setBulkClassId] = useState('');
+  const [bulkCourseId, setBulkCourseId] = useState('');
+  const [bulkBusy, setBulkBusy] = useState(false);
 
   // Quick create form
   const [fullName, setFullName] = useState('');
@@ -54,6 +62,43 @@ export function AdminStudentsClient() {
       setStudents(data.students || []);
       setClasses(data.classes || []);
       setCourses(data.courses || []);
+      setSelectedIds([]);
+    }
+  }
+
+  async function runBulkAction(action: string, extra: Record<string, unknown> = {}) {
+    if (!selectedIds.length) return;
+    if (
+      action === 'bulk_delete' &&
+      !confirm(`Xóa vĩnh viễn ${selectedIds.length} học viên đã chọn? Toàn bộ bài làm của các tài khoản này cũng sẽ bị xóa.`)
+    ) {
+      return;
+    }
+    setBulkBusy(true);
+    try {
+      const res = await fetch('/api/admin/students', {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ action, studentIds: selectedIds, ...extra }),
+      });
+      const d = await res.json();
+      if (res.ok) {
+        const msgMap: Record<string, string> = {
+          add_to_class: `Đã thêm ${d.count} học viên vào lớp!`,
+          enroll_course: `Đã cấp khóa học cho ${d.count} học viên!`,
+          toggle_lock: extra.isLocked
+            ? `Đã khóa ${d.count} tài khoản.`
+            : `Đã mở khóa ${d.count} tài khoản.`,
+          bulk_delete: `Đã xóa ${d.count} học viên.`,
+        };
+        setStatusMsg(msgMap[action] || 'Đã cập nhật hàng loạt.');
+        setSelectedIds([]);
+        loadStudents(tab, query);
+      } else {
+        setStatusMsg(d.error || 'Lỗi thao tác hàng loạt.');
+      }
+    } finally {
+      setBulkBusy(false);
     }
   }
 
@@ -218,16 +263,100 @@ export function AdminStudentsClient() {
           </form>
         </div>
 
+        {/* Bulk Action Toolbar */}
+        {selectedIds.length > 0 && (
+          <div className="px-4 py-3 bg-blue-50 border-b border-blue-200 flex flex-wrap items-center gap-2 text-xs">
+            <span className="font-black text-[#003366]">
+              Đã chọn {selectedIds.length} học viên:
+            </span>
+            <select
+              value={bulkClassId}
+              onChange={(e) => setBulkClassId(e.target.value)}
+              className="px-2.5 py-1.5 border border-slate-300 rounded-lg bg-white"
+            >
+              <option value="">-- Chọn lớp --</option>
+              {classes.map((c) => (
+                <option key={c.id} value={c.id}>
+                  {c.name}
+                </option>
+              ))}
+            </select>
+            <button
+              type="button"
+              disabled={!bulkClassId || bulkBusy}
+              onClick={() => runBulkAction('add_to_class', { classId: bulkClassId })}
+              className="px-3 py-1.5 rounded-lg bg-[#004488] text-white font-bold disabled:opacity-40 cursor-pointer"
+            >
+              + Thêm vào lớp
+            </button>
+
+            <select
+              value={bulkCourseId}
+              onChange={(e) => setBulkCourseId(e.target.value)}
+              className="px-2.5 py-1.5 border border-slate-300 rounded-lg bg-white"
+            >
+              <option value="">-- Chọn khóa học --</option>
+              {courses.map((c) => (
+                <option key={c.id} value={c.id}>
+                  {c.title}
+                </option>
+              ))}
+            </select>
+            <button
+              type="button"
+              disabled={!bulkCourseId || bulkBusy}
+              onClick={() => runBulkAction('enroll_course', { courseId: bulkCourseId })}
+              className="px-3 py-1.5 rounded-lg bg-emerald-600 text-white font-bold disabled:opacity-40 cursor-pointer"
+            >
+              + Cấp khóa
+            </button>
+
+            <button
+              type="button"
+              disabled={bulkBusy}
+              onClick={() => runBulkAction('toggle_lock', { isLocked: true })}
+              className="px-2.5 py-1.5 rounded-lg bg-amber-100 text-amber-900 font-bold cursor-pointer"
+            >
+              Khóa TK
+            </button>
+            <button
+              type="button"
+              disabled={bulkBusy}
+              onClick={() => runBulkAction('toggle_lock', { isLocked: false })}
+              className="px-2.5 py-1.5 rounded-lg bg-white border border-slate-300 text-slate-700 font-bold cursor-pointer"
+            >
+              Mở khóa
+            </button>
+            <button
+              type="button"
+              disabled={bulkBusy}
+              onClick={() => runBulkAction('bulk_delete')}
+              className="ml-auto px-3 py-1.5 rounded-lg bg-red-600 hover:bg-red-700 text-white font-bold cursor-pointer"
+            >
+              Xóa hàng loạt ({selectedIds.length})
+            </button>
+          </div>
+        )}
+
         {/* Table */}
         <div className="overflow-x-auto">
           <table className="w-full text-xs text-left">
             <thead className="bg-slate-50 text-slate-500 border-b border-slate-200">
               <tr>
+                <th className="p-3 w-8">
+                  <input
+                    type="checkbox"
+                    aria-label="Chọn tất cả học viên"
+                    checked={students.length > 0 && selectedIds.length === students.length}
+                    onChange={(e) =>
+                      setSelectedIds(e.target.checked ? students.map((s) => s.id) : [])
+                    }
+                  />
+                </th>
                 <th className="p-3">Họ tên</th>
-                <th className="p-3">Email</th>
-                <th className="p-3">SĐT</th>
+                <th className="p-3">Email &amp; SĐT</th>
+                <th className="p-3">Thông tin PH (Gửi điểm)</th>
                 <th className="p-3">Nguồn</th>
-                <th className="p-3">Ngày tạo</th>
                 <th className="p-3">Lớp đang học</th>
                 <th className="p-3">Trạng thái</th>
                 <th className="p-3 text-right">Thao tác nhanh</th>
@@ -241,22 +370,67 @@ export function AdminStudentsClient() {
                   </td>
                 </tr>
               ) : (
-                students.map((s) => (
-                  <tr key={s.id} className="border-b border-slate-100 hover:bg-slate-50">
+                students.map((s) => {
+                  const hasParentEmail = Boolean(s.parentEmail && s.parentEmail.includes('@'));
+                  const isChecked = selectedIds.includes(s.id);
+                  return (
+                  <tr
+                    key={s.id}
+                    className={`border-b border-slate-100 hover:bg-slate-50 ${isChecked ? 'bg-blue-50/50' : ''}`}
+                  >
+                    <td className="p-3">
+                      <input
+                        type="checkbox"
+                        checked={isChecked}
+                        onChange={(e) =>
+                          setSelectedIds((prev) =>
+                            e.target.checked ? [...prev, s.id] : prev.filter((id) => id !== s.id),
+                          )
+                        }
+                      />
+                    </td>
                     <td className="p-3 font-bold text-[#003366]">
                       <Link href={`/admin/students/${s.id}`} className="hover:underline">
                         {s.fullName}
                       </Link>
+                      <div className="text-[10px] font-normal text-slate-400">
+                        {new Date(s.createdAt).toLocaleDateString('vi-VN')}
+                      </div>
                     </td>
-                    <td className="p-3 font-mono text-slate-700">{s.email}</td>
-                    <td className="p-3 text-slate-600">{s.phone || '—'}</td>
+                    <td className="p-3">
+                      <div className="font-mono text-slate-700">{s.email}</div>
+                      <div className="text-slate-500">{s.phone || 'Chưa có SĐT'}</div>
+                    </td>
+                    <td className="p-3">
+                      {hasParentEmail ? (
+                        <div className="space-y-0.5">
+                          <span className="inline-block px-2 py-0.5 rounded bg-emerald-100 text-emerald-800 font-bold text-[10px]">
+                            ✓ Đủ email PH
+                          </span>
+                          <div className="font-mono text-[11px] text-slate-700">{s.parentEmail}</div>
+                          {(s.parentName || s.parentPhone) && (
+                            <div className="text-[10px] text-slate-500">
+                              {[s.parentName, s.parentPhone].filter(Boolean).join(' · ')}
+                            </div>
+                          )}
+                        </div>
+                      ) : (
+                        <div className="space-y-0.5">
+                          <span className="inline-block px-2 py-0.5 rounded bg-red-100 text-red-700 font-bold text-[10px]">
+                            ⚠ Thiếu email PH
+                          </span>
+                          {(s.parentName || s.parentPhone) && (
+                            <div className="text-[10px] text-slate-500">
+                              {[s.parentName, s.parentPhone].filter(Boolean).join(' · ')}
+                            </div>
+                          )}
+                        </div>
+                      )}
+                    </td>
                     <td className="p-3">
                       <span className="px-2 py-0.5 rounded bg-slate-100 font-mono text-[10px] text-slate-700">
                         {s.source}
                       </span>
-                    </td>
-                    <td className="p-3 text-slate-500">
-                      {new Date(s.createdAt).toLocaleDateString('vi-VN')}
                     </td>
                     <td className="p-3 text-slate-700">
                       {s.classMemberships.map((m) => m.class.name).join(', ') || '—'}
@@ -297,7 +471,8 @@ export function AdminStudentsClient() {
                       </button>
                     </td>
                   </tr>
-                ))
+                  );
+                })
               )}
             </tbody>
           </table>

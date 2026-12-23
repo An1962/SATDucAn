@@ -6,7 +6,7 @@ import { prisma } from '@/lib/db';
 import { requireRole } from '@/lib/auth';
 
 import { contactWorkbook } from '@/lib/contact-workbook';
-import { reconcileContacts, parseContact, normalized, matchContact } from '@/lib/roster';
+import { reconcileContactsSmart, parseContact, normalized, matchContact } from '@/lib/roster';
 const key = 'contact-sheet';
 async function config() {
   const row = await prisma.systemSetting.findUnique({ where: { key } });
@@ -91,8 +91,9 @@ export async function POST(req: NextRequest) {
         if (!settings.id)
           return NextResponse.json({ error: 'Admin cần liên kết Google Sheets trước.' }, { status: 400 });
         const sheets = await contactWorkbook(settings.id);
-        const pairs = reconcileContacts(sheets.students.rows, sheets.parents.rows);
-        pairs.forEach((p, i) => {
+        const preferLatest = body.preferLatestParent !== false;
+        const reconciled = reconcileContactsSmart(sheets.students.rows, sheets.parents.rows, preferLatest);
+        reconciled.pairs.forEach((p, i) => {
           if (p.conflict) conflicts.add(i);
         });
         if (body.sync === 'check') {
@@ -102,12 +103,16 @@ export async function POST(req: NextRequest) {
           return NextResponse.json({
             tabs: [sheets.students.name, sheets.parents.name],
             conflicts: conflicts.size,
+            identityConflicts: reconciled.identityConflicts,
+            multiParentCount: reconciled.multiParentCount,
+            studentRows: sheets.students.rows.length,
+            parentRows: sheets.parents.rows.length,
             classes,
             auto: settings.auto,
           });
         }
         rows = parents
-          ? pairs.map((p) => p.row)
+          ? reconciled.pairs.map((p) => p.row)
           : sheets.students.rows.filter(
               (row) => !body.className || parseContact(row).class_code === body.className,
             );

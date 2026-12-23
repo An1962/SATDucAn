@@ -21,6 +21,7 @@ Lê Thảo Vy,vy.le@student.vn,0902000222,0912000222,phuhuynh.vy@gmail.com,SAT T
 
 export function StudentImportClient({ admin }: { admin: boolean }) {
   const [parents, mode] = useState(false),
+    [preferLatestParent, setPreferLatestParent] = useState(true),
     [url, link] = useState(''),
     [auto, toggle] = useState(false),
     [connected, connect] = useState(false);
@@ -54,7 +55,15 @@ export function StudentImportClient({ admin }: { admin: boolean }) {
       const res = await fetch(path, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ save, url, auto, sync: check ? 'check' : 'manual', className, parents }),
+        body: JSON.stringify({
+          save,
+          url,
+          auto,
+          preferLatestParent,
+          sync: check ? 'check' : 'manual',
+          className,
+          parents,
+        }),
       });
       const data = await res.json();
       if (!res.ok) return setStatusMsg(data.error);
@@ -64,9 +73,14 @@ export function StudentImportClient({ admin }: { admin: boolean }) {
         setClass('');
         toggle(data.auto);
         return setStatusMsg(
-          'Đọc được cả hai tab. Có ' +
-            data.conflicts +
-            ' dòng phụ huynh có thông tin mâu thuẫn cần đối chiếu. Chưa nhập dữ liệu.',
+          `Đọc được cả hai tab (${data.studentRows} dòng HS, ${data.parentRows} dòng PH). ` +
+            `Chỉ có ${data.identityConflicts ?? data.conflicts} dòng xung đột định danh HS` +
+            (data.multiParentCount
+              ? `; ${data.multiParentCount} học sinh có PH điền nhiều lượt (${
+                  preferLatestParent ? 'sẽ tự lấy lượt điền mới nhất' : 'đang chặn để đối chiếu'
+                }).`
+              : '.') +
+            ' Chưa nhập dữ liệu.',
         );
       }
       if (save) {
@@ -217,9 +231,19 @@ export function StudentImportClient({ admin }: { admin: boolean }) {
           </div>
         )}
         {connected && (
-          <button disabled={uploading} className="action" onClick={() => sync(false)}>
-            Nhập từ tab {parents ? 'Phụ huynh' : 'Học sinh'} điền
-          </button>
+          <div className="bar flex-wrap">
+            <label className="text-xs font-semibold text-slate-700 flex items-center gap-1.5">
+              <input
+                type="checkbox"
+                checked={preferLatestParent}
+                onChange={(e) => setPreferLatestParent(e.target.checked)}
+              />
+              Tự lấy lượt điền mới nhất nếu phụ huynh điền nhiều lần
+            </label>
+            <button disabled={uploading} className="action" onClick={() => sync(false)}>
+              Nhập từ tab {parents ? 'Phụ huynh' : 'Học sinh'} điền
+            </button>
+          </div>
         )}
       </section>
       {statusMsg && (

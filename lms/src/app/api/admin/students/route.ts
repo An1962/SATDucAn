@@ -18,16 +18,29 @@ export async function GET(req: NextRequest) {
     whereClause.source = { in: ['admin_created', 'imported'] };
   } else if (tab === 'locked') {
     whereClause.isLocked = true;
+  } else if (tab === 'has_parent_email') {
+    whereClause.AND = [{ parentEmail: { not: null } }, { parentEmail: { contains: '@' } }];
+  } else if (tab === 'missing_parent_email') {
+    whereClause.AND = [
+      {
+        OR: [{ parentEmail: null }, { parentEmail: '' }, { NOT: { parentEmail: { contains: '@' } } }],
+      },
+    ];
   }
 
   if (q) {
     const compactPhone = cleanPhone(q);
-    whereClause.OR = [
+    const searchOr = [
       { fullName: { contains: q } },
       { email: { contains: q } },
       { phone: { contains: compactPhone || q } },
       { parentPhone: { contains: compactPhone || q } },
     ];
+    if (Array.isArray(whereClause.AND)) {
+      (whereClause.AND as unknown[]).push({ OR: searchOr });
+    } else {
+      whereClause.OR = searchOr;
+    }
   }
 
   const [students, classes, courses] = await Promise.all([
@@ -118,5 +131,91 @@ export async function POST(req: NextRequest) {
   } catch (err) {
     console.error('Create student error:', err);
     return NextResponse.json({ error: 'Không thể tạo học viên mới.' }, { status: 500 });
+  }
+}
+
+export async function PATCH(req: NextRequest) {
+  const auth = await requireRole(['admin', 'ta']);
+  if (auth.error) return auth.error;
+
+  try {
+    const body = await req.json();
+    const action = String(body?.action || '');
+    const studentIds: string[] = Array.isArray(body?.studentIds)
+      ? body.studentIds.map((id: unknown) => String(id)).filter(Boolean)
+      : [];
+
+    if (!studentIds.length) {
+      return NextResponse.json({ error: 'Chưa chọn học viên nào.' }, { status: 400 });
+    }
+
+    // Ensure only real student accounts are affected
+    const validStudents = await prisma.user.findMany({
+      where: { id: { in: studentIds }, role: 'student' },
+      select: { id: true },
+    });
+    const ids = validStudents.map((s) => s.id);
+    if (!ids.length) {
+      return NextResponse.json({ error: 'Không tìm thấy học viên hợp lệ.' }, { status: 404 });
+    }
+
+    if (action === 'add_to_class') {
+      const classId = String(body?.classId || '');
+      if (!classId) return NextResponse.json({ error: 'Vui lòng chọn lớp học.' }, { status: 400 });
+      await prisma.$transaction(
+        ids.map((userId) =>
+          prisma.classMember.upsert({
+            where: { classId_userId: { classId, userId } },
+            update: {},
+            create: { classId, userId, memberRole: 'student' },
+          }),
+        ),
+      );
+      return NextResponse.json({ ok: true, count: ids.length });
+    }
+
+    if (action === 'enroll_course') {
+      const courseId = String(body?.courseId || '');
+      if (!courseId) return NextResponse.json({ error: 'Vui lòng chọn khóa học.' }, { status: 400 });
+      await prisma.$transaction(
+        ids.map((userId) =>
+          prisma.enrollment.upsert({
+            where: { userId_courseId: { userId, courseId } },
+            update: {},
+            create: { userId, courseId, source: 'admin_created' },
+          }),
+        ),
+      );
+      return NextResponse.json({ ok: true, count: ids.length });
+    }
+
+    if (action === 'toggle_lock') {
+      const isLocked = Boolean(body?.isLocked);
+      await prisma.$transaction(async (tx) => {
+        await tx.user.updateMany({ where: { id: { in: ids } }, data: { isLocked } });
+        if (isLocked) {
+          await tx.userSession.updateMany({
+            where: { userId: { in: ids }, revokedAt: null },
+            data: { revokedAt: new Date() },
+          });
+        }
+      });
+      return NextResponse.json({ ok: true, count: ids.length });
+    }
+
+    if (action === 'bulk_delete') {
+      if (auth.user.role !== 'admin') {
+        return NextResponse.json({ error: 'Chỉ quản trị viên mới có quyền xóa hàng loạt.' }, { status: 403 });
+      }
+      const deleted = await prisma.user.deleteMany({
+        where: { id: { in: ids }, role: 'student' },
+      });
+      return NextResponse.json({ ok: true, count: deleted.count });
+    }
+
+    return NextResponse.json({ error: 'Thao tác hàng loạt không hợp lệ.' }, { status: 400 });
+  } catch (err) {
+    console.error('Bulk student action error:', err);
+    return NextResponse.json({ error: 'Lỗi thực hiện thao tác hàng loạt.' }, { status: 500 });
   }
 }

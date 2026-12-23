@@ -193,3 +193,84 @@ export function reconcileContacts(students: Row[], parents: Row[]) {
     return { row: email && !p.email ? { studentemail: email, ...row } : row, conflict };
   });
 }
+
+export function reconcileContactsSmart(
+  students: Row[],
+  parents: Row[],
+  preferLatestParent = true,
+) {
+  const byPhone = new Map<string, Set<string>>();
+  const byEmail = new Map<string, Set<string>>();
+  const add = (k: string, v: string, map: Map<string, Set<string>>) => {
+    if (!k || !v) return;
+    if (!map.has(k)) map.set(k, new Set());
+    map.get(k)!.add(v);
+  };
+  for (const row of students) {
+    const s = parseContact(row);
+    add(s.phone, s.email, byPhone);
+    add(s.email, s.phone, byEmail);
+  }
+
+  // Track which student phones have multiple distinct parent emails
+  const families = new Map<string, Set<string>>();
+  for (const row of parents) {
+    const p = parseContact(row);
+    add(p.phone, p.parent_email, families);
+  }
+  const multiParentPhones = new Set<string>();
+  for (const [k, v] of families.entries()) {
+    if (v.size > 1) multiParentPhones.add(k);
+  }
+
+  // If preferLatestParent is true, keep the LAST row per student phone/email
+  const latestIndexByKey = new Map<string, number>();
+  if (preferLatestParent) {
+    parents.forEach((row, idx) => {
+      const p = parseContact(row);
+      const key = p.phone || p.email;
+      if (key && (p.parent_email || p.parent_phone || p.parent_name)) {
+        latestIndexByKey.set(key, idx);
+      }
+    });
+  }
+
+  let identityConflicts = 0;
+  const pairs: Array<{ row: Row; conflict: boolean; skippedOlder: boolean }> = [];
+
+  parents.forEach((row, idx) => {
+    const p = parseContact(row);
+    const key = p.phone || p.email;
+    const emails = byPhone.get(p.phone);
+    const inferred = emails?.size === 1 ? [...emails][0] : '';
+    const email = p.email || inferred;
+
+    const identityConflict =
+      (emails?.size || 0) > 1 ||
+      !!(p.email && inferred && p.email !== inferred) ||
+      !!(
+        email &&
+        p.phone &&
+        byEmail.has(email) &&
+        (!byEmail.get(email)!.has(p.phone) || byEmail.get(email)!.size > 1)
+      );
+
+    if (identityConflict) identityConflicts++;
+
+    const multiParentConflict = !preferLatestParent && multiParentPhones.has(p.phone);
+    const skippedOlder =
+      preferLatestParent && Boolean(key) && latestIndexByKey.has(key) && latestIndexByKey.get(key) !== idx;
+
+    pairs.push({
+      row: email && !p.email ? { studentemail: email, ...row } : row,
+      conflict: identityConflict || multiParentConflict,
+      skippedOlder,
+    });
+  });
+
+  return {
+    pairs: preferLatestParent ? pairs.filter((p) => !p.skippedOlder) : pairs,
+    identityConflicts,
+    multiParentCount: multiParentPhones.size,
+  };
+}
