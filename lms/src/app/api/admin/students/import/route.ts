@@ -6,7 +6,13 @@ import { prisma } from '@/lib/db';
 import { requireRole } from '@/lib/auth';
 
 import { contactWorkbook } from '@/lib/contact-workbook';
-import { reconcileContactsSmart, parseContact, normalized, matchContact } from '@/lib/roster';
+import {
+  reconcileContactsSmart,
+  enrichStudentsWithParents,
+  parseContact,
+  normalized,
+  matchContact,
+} from '@/lib/roster';
 const key = 'contact-sheet';
 async function config() {
   const row = await prisma.systemSetting.findUnique({ where: { key } });
@@ -113,8 +119,11 @@ export async function POST(req: NextRequest) {
         }
         rows = parents
           ? reconciled.pairs.map((p) => p.row)
-          : sheets.students.rows.filter(
-              (row) => !body.className || parseContact(row).class_code === body.className,
+          : enrichStudentsWithParents(
+              sheets.students.rows.filter(
+                (row) => !body.className || parseContact(row).class_code === body.className,
+              ),
+              sheets.parents.rows,
             );
       } else rows = Array.isArray(body.rows) ? body.rows : [];
     }
@@ -215,14 +224,11 @@ export async function POST(req: NextRequest) {
         };
         if (
           parents &&
-          ((parentEmail &&
-            existingUser.parentEmail &&
-            existingUser.parentEmail.toLowerCase() !== parentEmail) ||
-            (parentPhone &&
-              existingUser.parentPhone &&
-              parseContact({ phone: existingUser.parentPhone }).phone !== parentPhone))
+          parentEmail &&
+          existingUser.parentEmail &&
+          existingUser.parentEmail.toLowerCase() !== parentEmail
         ) {
-          fail('Thông tin PH khác hồ sơ đã có. Đối chiếu trước khi sửa.');
+          fail('Email PH khác hồ sơ đã có. Đối chiếu trước khi sửa.');
           continue;
         }
         if (Object.entries(data).some(([k, v]) => existingUser[k as keyof typeof existingUser] !== v)) {

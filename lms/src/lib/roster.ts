@@ -223,14 +223,19 @@ export function reconcileContactsSmart(
     if (v.size > 1) multiParentPhones.add(k);
   }
 
-  // If preferLatestParent is true, keep the LAST row per student phone/email
+  // If preferLatestParent is true, prefer the latest row WITH a valid parent_email per student key
   const latestIndexByKey = new Map<string, number>();
+  const latestWithEmailByKey = new Map<string, number>();
   if (preferLatestParent) {
     parents.forEach((row, idx) => {
       const p = parseContact(row);
       const key = p.phone || p.email;
-      if (key && (p.parent_email || p.parent_phone || p.parent_name)) {
+      if (!key) return;
+      if (p.parent_email || p.parent_phone || p.parent_name) {
         latestIndexByKey.set(key, idx);
+      }
+      if (p.parent_email && p.parent_email.includes('@')) {
+        latestWithEmailByKey.set(key, idx);
       }
     });
   }
@@ -258,8 +263,11 @@ export function reconcileContactsSmart(
     if (identityConflict) identityConflicts++;
 
     const multiParentConflict = !preferLatestParent && multiParentPhones.has(p.phone);
+    const chosenIdx = key
+      ? latestWithEmailByKey.get(key) ?? latestIndexByKey.get(key)
+      : undefined;
     const skippedOlder =
-      preferLatestParent && Boolean(key) && latestIndexByKey.has(key) && latestIndexByKey.get(key) !== idx;
+      preferLatestParent && Boolean(key) && chosenIdx !== undefined && chosenIdx !== idx;
 
     pairs.push({
       row: email && !p.email ? { studentemail: email, ...row } : row,
@@ -273,4 +281,40 @@ export function reconcileContactsSmart(
     identityConflicts,
     multiParentCount: multiParentPhones.size,
   };
+}
+
+/**
+ * Enriches student rows from the student tab with latest parent_email/parent_name/parent_phone
+ * from the parent tab (matching uniquely by student phone, or by parent_phone if student phone is missing).
+ */
+export function enrichStudentsWithParents(students: Row[], parents: Row[]): Row[] {
+  const byStuPhone = new Map<string, { parent_email: string; parent_name: string; parent_phone: string }>();
+  const byParPhone = new Map<string, { parent_email: string; parent_name: string; parent_phone: string }>();
+
+  for (const row of parents) {
+    const p = parseContact(row);
+    if (!p.parent_email || !p.parent_email.includes('@')) continue;
+    const info = {
+      parent_email: p.parent_email,
+      parent_name: p.parent_name,
+      parent_phone: p.parent_phone,
+    };
+    if (p.phone) byStuPhone.set(p.phone, info);
+    if (p.parent_phone) byParPhone.set(p.parent_phone, info);
+  }
+
+  return students.map((row) => {
+    const s = parseContact(row);
+    if (s.parent_email && s.parent_email.includes('@')) return row;
+    const hit =
+      (s.phone && byStuPhone.get(s.phone)) ||
+      (s.parent_phone && byParPhone.get(s.parent_phone));
+    if (!hit) return row;
+    return {
+      ...row,
+      parent_email: hit.parent_email,
+      ...(s.parent_name ? {} : hit.parent_name ? { parent_name: hit.parent_name } : {}),
+      ...(s.parent_phone ? {} : hit.parent_phone ? { parent_phone: hit.parent_phone } : {}),
+    };
+  });
 }
