@@ -159,6 +159,9 @@ export async function POST(req: NextRequest) {
       classCache.set(c.name.trim().toLowerCase(), c.id);
     }
 
+    const pendingUpdates: Array<{ id: string; data: { phone: string | null; parentName: string | null; parentPhone: string | null; parentEmail: string | null } }> = [];
+    const pendingMemberships: Array<{ classId: string; userId: string }> = [];
+
     for (let i = 0; i < rows.length; i++) {
       const raw = parseContact(rows[i]);
       const {
@@ -181,8 +184,14 @@ export async function POST(req: NextRequest) {
         fail('Kiểm tra email học sinh và phụ huynh.');
         continue;
       }
-      const existingUser = matchContact(people, email, phone);
-      if (existingUser === 'conflict') {
+      let existingUser = matchContact(people, email, phone);
+      if (existingUser === 'conflict' && parents && phone) {
+        const byUniquePhone = people.filter((u) => u.role === 'student' && phone && parseContact({ phone: u.phone }).phone === phone);
+        if (byUniquePhone.length === 1) {
+          existingUser = byUniquePhone[0];
+        }
+      }
+      if (typeof existingUser === 'string') {
         fail('Email hoặc SĐT trùng nhiều hồ sơ hay mâu thuẫn. Cần kiểm tra thủ công.');
         continue;
       }
@@ -232,7 +241,7 @@ export async function POST(req: NextRequest) {
           continue;
         }
         if (Object.entries(data).some(([k, v]) => existingUser[k as keyof typeof existingUser] !== v)) {
-          await prisma.user.update({ where: { id: userId }, data });
+          pendingUpdates.push({ id: userId, data });
           Object.assign(existingUser, data);
           updated++;
         }
@@ -262,12 +271,29 @@ export async function POST(req: NextRequest) {
       }
 
       if (targetClassId) {
-        await prisma.classMember.upsert({
-          where: { classId_userId: { classId: targetClassId, userId } },
-          update: {},
-          create: { classId: targetClassId, userId, memberRole: 'student' },
-        });
+        pendingMemberships.push({ classId: targetClassId, userId });
       }
+    }
+
+    // Execute user updates & class memberships in parallel batches of 20 to avoid serverless timeouts
+    const BATCH_SIZE = 20;
+    for (let i = 0; i < pendingUpdates.length; i += BATCH_SIZE) {
+      const slice = pendingUpdates.slice(i, i + BATCH_SIZE);
+      await Promise.all(
+        slice.map((u) => prisma.user.update({ where: { id: u.id }, data: u.data })),
+      );
+    }
+    for (let i = 0; i < pendingMemberships.length; i += BATCH_SIZE) {
+      const slice = pendingMemberships.slice(i, i + BATCH_SIZE);
+      await Promise.all(
+        slice.map((m) =>
+          prisma.classMember.upsert({
+            where: { classId_userId: { classId: m.classId, userId: m.userId } },
+            update: {},
+            create: { classId: m.classId, userId: m.userId, memberRole: 'student' },
+          }),
+        ),
+      );
     }
 
     if (automatic) {
