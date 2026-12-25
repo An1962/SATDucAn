@@ -1,20 +1,19 @@
 'use client';
 
 import Link from 'next/link';
-import { useEffect, useMemo, useState, type FormEvent } from 'react';
-import { LANDING_CONTENT, type LandingLang } from '@/data/content';
-import {
-  HALL_OF_FAME_STUDENTS,
-  VI_SCHOOL_STATS,
-  VI_TRACK_BREAKDOWN,
-} from '@/data/students';
+import { FormEvent, useEffect, useMemo, useState } from 'react';
+import { LANDING_CONTENT, type Lang } from '@/data/content';
+import { HALL_OF_FAME_STUDENTS } from '@/data/students';
 
-interface LegacyBlock {
+const STORAGE_KEY = 'sat_ducan_lang';
+const DEFAULT_VISIBLE_COUNT = 12;
+
+export interface AdminLandingBlock {
   title: string;
   body: string;
 }
 
-const DEFAULT_ADMIN_BLOCKS: LegacyBlock[] = [
+const DEFAULT_ADMIN_BLOCKS: AdminLandingBlock[] = [
   {
     title: 'Bắt đầu từ bài thi đầu vào',
     body: 'Làm bài thử trên giao diện SAT để xác định kỹ năng cần cải thiện.',
@@ -29,175 +28,240 @@ const DEFAULT_ADMIN_BLOCKS: LegacyBlock[] = [
   },
 ];
 
-const LANG_STORAGE_KEY = 'sat_landing_lang';
-const INITIAL_VISIBLE_STUDENTS = 12;
-
-function resolveInitialLang(): LandingLang {
+function resolveInitialLang(): Lang {
   if (typeof window === 'undefined') return 'vi';
-  const params = new URLSearchParams(window.location.search);
-  const urlLang = params.get('lang')?.toLowerCase();
-  if (urlLang === 'en' || urlLang === 'vi') return urlLang;
-  try {
-    const saved = window.localStorage.getItem(LANG_STORAGE_KEY);
-    if (saved === 'en' || saved === 'vi') return saved;
-  } catch {
-    // ignore storage errors
-  }
+  const param = new URLSearchParams(window.location.search).get('lang')?.toLowerCase();
+  if (param === 'en' || param === 'vi') return param;
+  const stored = window.localStorage.getItem(STORAGE_KEY);
+  if (stored === 'en' || stored === 'vi') return stored;
   return 'vi';
+}
+
+function UnlockBookMockup({
+  coverImage,
+  tagline,
+  brand,
+}: {
+  coverImage?: string;
+  tagline: string;
+  brand: string;
+}) {
+  if (coverImage) {
+    return (
+      <div className="relative mx-auto w-full max-w-[300px]">
+        <div className="absolute -inset-4 rounded-3xl bg-[#C89B3C]/15 blur-2xl" aria-hidden="true" />
+        <img
+          src={coverImage}
+          alt="Unlock SAT 1600"
+          className="relative w-full rounded-xl shadow-[0_24px_50px_-14px_rgba(11,31,58,0.45)] border border-[#C89B3C]/30"
+        />
+      </div>
+    );
+  }
+
+  return (
+    <div className="relative mx-auto w-full max-w-[300px] py-3 [perspective:1200px]">
+      <div
+        className="pointer-events-none absolute -inset-3 rounded-3xl bg-gradient-to-tr from-[#0B1F3A]/20 via-[#C89B3C]/20 to-transparent blur-2xl"
+        aria-hidden="true"
+      />
+      <div className="relative mx-auto aspect-[3/4.25] w-full rounded-r-2xl rounded-l-[6px] bg-gradient-to-br from-[#102A4C] via-[#0B1F3A] to-[#061325] text-white shadow-[18px_24px_48px_-12px_rgba(11,31,58,0.55)] border border-[#C89B3C]/45 transition-transform duration-500 hover:-translate-y-1">
+        {/* Book spine */}
+        <div
+          className="absolute inset-y-0 left-0 w-5 rounded-l-[6px] bg-gradient-to-r from-[#040c18] via-[#13325b] to-[#0B1F3A] border-r border-[#C89B3C]/35"
+          aria-hidden="true"
+        />
+        {/* Subtle page edge */}
+        <div
+          className="absolute inset-y-2.5 -right-1.5 w-1.5 rounded-r bg-gradient-to-b from-[#f3efe4] via-[#e4dcc8] to-[#d6ccb2] shadow-inner"
+          aria-hidden="true"
+        />
+        {/* Inner gold frame */}
+        <div className="relative flex h-full flex-col justify-between pl-9 pr-6 py-7">
+          <div className="border border-[#C89B3C]/40 rounded-lg p-5 h-full flex flex-col justify-between bg-white/[0.02]">
+            <div>
+              <p className="text-[10px] font-bold uppercase tracking-[0.26em] text-[#E5C26E]">
+                DIGITAL SAT EDITION
+              </p>
+              <div className="mt-3 h-px w-12 bg-[#C89B3C]" />
+            </div>
+
+            <div className="my-auto py-4">
+              <p className="font-serif text-xs uppercase tracking-[0.22em] text-slate-300">
+                THE CORE PLAYBOOK
+              </p>
+              <h3 className="mt-2 font-serif text-[2rem] leading-[1.08] font-bold tracking-tight text-white">
+                UNLOCK
+                <span className="block text-[#E5C26E]">SAT 1600</span>
+              </h3>
+              <p className="mt-3 text-xs font-medium tracking-wide text-slate-200/90">
+                {tagline}
+              </p>
+            </div>
+
+            <div className="border-t border-[#C89B3C]/35 pt-3.5">
+              <p className="text-[10px] uppercase tracking-[0.2em] text-[#E5C26E]">
+                {brand}
+              </p>
+              <p className="mt-0.5 text-[11px] text-slate-300">Reading & Writing • Math</p>
+            </div>
+          </div>
+        </div>
+      </div>
+    </div>
+  );
 }
 
 export function Landing({
   initial,
   edit = false,
 }: {
-  initial: LegacyBlock[];
+  initial: AdminLandingBlock[];
   edit?: boolean;
 }) {
-  const [lang, setLang] = useState<LandingLang>('vi');
-  const [scoreFilter, setScoreFilter] = useState<'all' | 1600 | 1590>('all');
+  const [lang, setLang] = useState<Lang>('vi');
+  const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
+
+  // Hall of Fame filters
+  const [scoreFilter, setScoreFilter] = useState<'all' | '1600' | '1590'>('all');
   const [searchQuery, setSearchQuery] = useState('');
   const [showAllStudents, setShowAllStudents] = useState(false);
 
   // Registration form state
-  const [formState, setFormState] = useState({
-    name: '',
-    contact: '',
-    schoolOrScore: '',
-    targetOrDate: '',
-    timezone: '',
-    consent: false,
-  });
+  const [formName, setFormName] = useState('');
+  const [formContact, setFormContact] = useState('');
+  const [formThird, setFormThird] = useState('');
+  const [formFourth, setFormFourth] = useState('');
+  const [formFifth, setFormFifth] = useState('');
+  const [enAgreed, setEnAgreed] = useState(false);
   const [formError, setFormError] = useState('');
   const [formSubmitted, setFormSubmitted] = useState(false);
 
-  // Admin drag-and-drop editor state (preserved for /admin/landing)
-  const [adminItems, setAdminItems] = useState<LegacyBlock[]>(
+  // Preserved Admin editable highlights state (only used on /admin/landing when edit === true)
+  const [items, setItems] = useState<AdminLandingBlock[]>(
     initial.length ? initial : DEFAULT_ADMIN_BLOCKS,
   );
-  const [dragIdx, setDragIdx] = useState(-1);
+  const [dragIndex, setDragIndex] = useState(-1);
   const [adminMsg, setAdminMsg] = useState('');
 
-  // Initialize language from URL param > localStorage > default 'vi'
   useEffect(() => {
-    const resolved = resolveInitialLang();
-    setLang(resolved);
+    setLang(resolveInitialLang());
   }, []);
 
-  // Sync document metadata, html lang, localStorage
+  const content = LANDING_CONTENT[lang];
+
   useEffect(() => {
-    const copy = LANDING_CONTENT[lang];
+    if (typeof document === 'undefined') return;
     document.documentElement.lang = lang;
-    document.title = copy.meta.title;
+    document.title = content.meta.title;
     let metaDesc = document.querySelector('meta[name="description"]');
     if (!metaDesc) {
       metaDesc = document.createElement('meta');
       metaDesc.setAttribute('name', 'description');
       document.head.appendChild(metaDesc);
     }
-    metaDesc.setAttribute('content', copy.meta.description);
-    try {
-      window.localStorage.setItem(LANG_STORAGE_KEY, lang);
-    } catch {
-      // ignore storage errors
-    }
-  }, [lang]);
+    metaDesc.setAttribute('content', content.meta.description);
+  }, [lang, content.meta.title, content.meta.description]);
 
-  function switchLang(next: LandingLang) {
-    setLang(next);
+  function handleLanguageSwitch(nextLang: Lang) {
+    setLang(nextLang);
     setFormError('');
     setFormSubmitted(false);
     if (typeof window !== 'undefined') {
+      window.localStorage.setItem(STORAGE_KEY, nextLang);
       const url = new URL(window.location.href);
-      url.searchParams.set('lang', next);
+      url.searchParams.set('lang', nextLang);
       window.history.replaceState({}, '', url.toString());
     }
   }
 
-  function moveAdminBlock(from: number, to: number) {
-    if (Math.min(from, to) < 0 || to >= adminItems.length) return;
-    const next = adminItems.slice();
-    next.splice(to, 0, next.splice(from, 1)[0]);
-    setAdminItems(next);
-    setDragIdx(-1);
+  function moveAdminBlock(i: number, j: number) {
+    if (Math.min(i, j) < 0 || j >= items.length) return;
+    const next = items.slice();
+    next.splice(j, 0, next.splice(i, 1)[0]);
+    setItems(next);
+    setDragIndex(-1);
   }
-
-  const copy = LANDING_CONTENT[lang];
 
   const filteredStudents = useMemo(() => {
     const q = searchQuery.trim().toLowerCase();
-    return HALL_OF_FAME_STUDENTS.filter((s) => {
-      if (scoreFilter !== 'all' && s.score !== scoreFilter) return false;
+    return HALL_OF_FAME_STUDENTS.filter((student) => {
+      if (scoreFilter === '1600' && student.score !== 1600) return false;
+      if (scoreFilter === '1590' && student.score !== 1590) return false;
       if (!q) return true;
-      const haystack = `${s.name} ${s.cohort} ${s.viDetail} ${s.enDetail} ${s.enGradeLabel} ${s.score}`.toLowerCase();
+      const haystack = `${student.name} ${student.birthYear} ${student.viTrack} ${student.enTrack} ${student.enGrade} ${student.score}`.toLowerCase();
       return haystack.includes(q);
     });
   }, [scoreFilter, searchQuery]);
 
+  const isSearching = searchQuery.trim().length > 0;
   const visibleStudents =
-    showAllStudents || searchQuery.trim().length > 0
+    showAllStudents || isSearching
       ? filteredStudents
-      : filteredStudents.slice(0, INITIAL_VISIBLE_STUDENTS);
+      : filteredStudents.slice(0, DEFAULT_VISIBLE_COUNT);
 
   function handleRegisterSubmit(e: FormEvent) {
     e.preventDefault();
     setFormError('');
-    if (!formState.name.trim() || !formState.contact.trim()) {
-      setFormError(copy.register.validationError);
+    if (!formName.trim() || !formContact.trim()) {
+      setFormError(
+        lang === 'vi'
+          ? 'Vui lòng nhập họ tên và số điện thoại / Zalo.'
+          : 'Please enter your name and WhatsApp or Email.',
+      );
       return;
     }
-    if (lang === 'en' && !formState.consent) {
-      setFormError(copy.register.enFields.consentError);
+    if (lang === 'en' && !enAgreed) {
+      setFormError(content.register.fields.checkboxError || 'Please check the confirmation box.');
       return;
     }
     setFormSubmitted(true);
   }
 
   return (
-    <div className="min-h-screen bg-[#F8FAFC] text-[#0B1F3A] selection:bg-[#C89B3C]/20 selection:text-[#0B1F3A]">
-      {/* Sticky Academic Editorial Navbar */}
-      <header className="sticky top-0 z-40 border-b border-slate-200/80 bg-white/95 backdrop-blur">
+    <div className="min-h-screen bg-[#F8FAFC] text-[#0B1F3A] selection:bg-[#C89B3C]/25">
+      {/* STICKY NAVBAR */}
+      <header className="sticky top-0 z-40 border-b border-slate-200/80 bg-white/95 backdrop-blur-md">
         <div className="mx-auto flex max-w-6xl items-center justify-between gap-3 px-4 py-3.5 sm:px-6">
-          <a href="#top" className="min-w-0">
-            <div className="truncate text-sm font-black tracking-[0.12em] text-[#0B1F3A] sm:text-base">
-              {copy.nav.brand}
-            </div>
-            <div className="hidden truncate text-[11px] font-medium text-slate-500 sm:block">
-              {copy.nav.brandSub}
+          <a href="#" className="flex items-center gap-2.5 min-w-0">
+            <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg bg-[#0B1F3A] font-serif text-sm font-bold text-[#E5C26E] shadow-sm">
+              DA
+            </span>
+            <div className="min-w-0">
+              <strong className="block truncate text-sm font-extrabold tracking-wide text-[#0B1F3A] sm:text-base">
+                {content.nav.brand}
+              </strong>
+              <span className="hidden text-[11px] font-medium text-slate-500 sm:block">
+                {content.nav.brandSub}
+              </span>
             </div>
           </a>
 
-          <nav className="hidden items-center gap-6 text-sm font-medium text-slate-600 lg:flex">
-            <a href="#proof" className="transition hover:text-[#0B1F3A]">
-              {copy.nav.links.proof}
-            </a>
-            <a href="#hall-of-fame" className="transition hover:text-[#0B1F3A]">
-              {copy.nav.links.hallOfFame}
-            </a>
-            <a href="#unlock-sat-1600" className="transition hover:text-[#0B1F3A]">
-              {copy.nav.links.book}
-            </a>
-            <a href="#ecosystem" className="transition hover:text-[#0B1F3A]">
-              {copy.nav.links.ecosystem}
-            </a>
-            <a href="#programs" className="transition hover:text-[#0B1F3A]">
-              {copy.nav.links.programs}
-            </a>
+          <nav className="hidden items-center gap-6 lg:flex" aria-label="Primary Navigation">
+            {content.nav.links.map((link) => (
+              <a
+                key={link.href}
+                href={link.href}
+                className="text-sm font-semibold text-slate-600 transition hover:text-[#0B1F3A]"
+              >
+                {link.label}
+              </a>
+            ))}
           </nav>
 
-          <div className="flex shrink-0 items-center gap-2 sm:gap-3">
-            {/* Language Switcher (Desktop & Mobile) */}
+          <div className="flex items-center gap-2 sm:gap-3">
+            {/* Language Switcher (VI | EN) */}
             <div
+              className="inline-flex items-center rounded-full border border-slate-200 bg-slate-100 p-0.5 text-xs font-bold"
               role="group"
               aria-label="Language switcher"
-              className="inline-flex items-center rounded-full border border-slate-200 bg-slate-100/90 p-0.5 text-xs font-bold"
             >
               <button
                 type="button"
-                onClick={() => switchLang('vi')}
-                aria-pressed={lang === 'vi'}
+                onClick={() => handleLanguageSwitch('vi')}
                 className={`rounded-full px-2.5 py-1 transition ${
                   lang === 'vi'
-                    ? 'bg-[#0B1F3A] text-white shadow-xs'
+                    ? 'bg-[#0B1F3A] text-white shadow-sm'
                     : 'text-slate-600 hover:text-[#0B1F3A]'
                 }`}
               >
@@ -205,11 +269,10 @@ export function Landing({
               </button>
               <button
                 type="button"
-                onClick={() => switchLang('en')}
-                aria-pressed={lang === 'en'}
+                onClick={() => handleLanguageSwitch('en')}
                 className={`rounded-full px-2.5 py-1 transition ${
                   lang === 'en'
-                    ? 'bg-[#0B1F3A] text-white shadow-xs'
+                    ? 'bg-[#0B1F3A] text-white shadow-sm'
                     : 'text-slate-600 hover:text-[#0B1F3A]'
                 }`}
               >
@@ -219,167 +282,95 @@ export function Landing({
 
             <Link
               href="/login"
-              className="rounded-lg border border-[#0B1F3A]/20 bg-white px-3 py-1.5 text-xs font-semibold text-[#0B1F3A] transition hover:border-[#0B1F3A] hover:bg-slate-50 sm:px-4 sm:py-2 sm:text-sm"
+              className="rounded-lg bg-[#0B1F3A] px-3.5 py-2 text-xs font-bold text-white shadow-sm transition hover:bg-[#14335e] sm:px-4 sm:text-sm"
             >
-              {copy.nav.login}
+              {content.nav.loginCta}
             </Link>
+
+            <button
+              type="button"
+              onClick={() => setMobileMenuOpen((v) => !v)}
+              className="inline-flex h-9 w-9 items-center justify-center rounded-lg border border-slate-200 text-slate-700 lg:hidden"
+              aria-label="Toggle menu"
+              aria-expanded={mobileMenuOpen}
+            >
+              <svg className="h-5 w-5" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2}>
+                {mobileMenuOpen ? (
+                  <path strokeLinecap="round" strokeLinejoin="round" d="M6 18L18 6M6 6l12 12" />
+                ) : (
+                  <path strokeLinecap="round" strokeLinejoin="round" d="M4 6h16M4 12h16M4 18h16" />
+                )}
+              </svg>
+            </button>
           </div>
         </div>
-      </header>
 
-      {/* Admin Drag-and-Drop Editor Panel (only visible on /admin/landing) */}
-      {edit && (
-        <section className="border-b border-amber-200 bg-amber-50/70">
-          <div className="mx-auto max-w-6xl px-4 py-6 sm:px-6">
-            <div className="mb-4 flex flex-wrap items-center justify-between gap-3">
-              <div>
-                <h2 className="text-base font-bold text-[#0B1F3A]">
-                  Chế độ chỉnh sửa ghi chú trang chủ (Admin)
-                </h2>
-                <p className="text-xs text-slate-600">
-                  Kéo thả các khối để đổi thứ tự và lưu vào hệ thống. Giao diện Landing Page song ngữ VI/EN hiển thị ngay bên dưới.
-                </p>
-              </div>
-              <div className="flex flex-wrap items-center gap-2">
-                <button
-                  type="button"
-                  className="rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-xs font-semibold text-slate-700 hover:bg-slate-50"
-                  onClick={() => setAdminItems([...adminItems, { title: 'Mục mới', body: '' }])}
+        {mobileMenuOpen && (
+          <div className="border-t border-slate-200 bg-white px-4 py-3 lg:hidden">
+            <div className="flex flex-col gap-2">
+              {content.nav.links.map((link) => (
+                <a
+                  key={link.href}
+                  href={link.href}
+                  onClick={() => setMobileMenuOpen(false)}
+                  className="rounded-lg px-3 py-2 text-sm font-semibold text-slate-700 hover:bg-slate-100"
                 >
-                  + Thêm khối
-                </button>
-                <button
-                  type="button"
-                  className="rounded-lg bg-[#0B1F3A] px-4 py-1.5 text-xs font-semibold text-white hover:bg-[#004488]"
-                  onClick={async () => {
-                    const r = await fetch('/api/admin/landing', {
-                      method: 'POST',
-                      body: JSON.stringify({ items: adminItems }),
-                    });
-                    setAdminMsg(
-                      r.ok ? 'Đã cập nhật trang chủ.' : 'Kiểm tra tiêu đề và nội dung từng khối.',
-                    );
-                  }}
-                >
-                  Lưu trang chủ
-                </button>
-                {adminMsg && <span className="text-xs font-semibold text-emerald-700">{adminMsg}</span>}
-              </div>
-            </div>
-            <div className="grid gap-4 md:grid-cols-3">
-              {adminItems.map((b, i) => (
-                <article
-                  key={i}
-                  className="rounded-xl border border-slate-200 bg-white p-4 shadow-xs space-y-2.5"
-                  draggable
-                  onDragStart={() => setDragIdx(i)}
-                  onDragOver={(e) => e.preventDefault()}
-                  onDrop={() => moveAdminBlock(dragIdx, i)}
-                >
-                  <div className="flex items-center justify-between text-xs font-bold text-[#004488]">
-                    <span>0{i + 1}</span>
-                    <div className="flex gap-1">
-                      <button
-                        type="button"
-                        className="rounded border border-slate-200 px-2 py-0.5 hover:bg-slate-50"
-                        onClick={() => moveAdminBlock(i, i - 1)}
-                      >
-                        ←
-                      </button>
-                      <button
-                        type="button"
-                        className="rounded border border-slate-200 px-2 py-0.5 hover:bg-slate-50"
-                        onClick={() => moveAdminBlock(i, i + 1)}
-                      >
-                        →
-                      </button>
-                      <button
-                        type="button"
-                        disabled={adminItems.length < 2}
-                        className="rounded border border-rose-200 px-2 py-0.5 text-rose-700 hover:bg-rose-50 disabled:opacity-40"
-                        onClick={() => setAdminItems(adminItems.filter((_, j) => j !== i))}
-                      >
-                        Gỡ
-                      </button>
-                    </div>
-                  </div>
-                  <input
-                    className="w-full rounded-lg border border-slate-200 px-3 py-1.5 text-sm font-semibold"
-                    value={b.title}
-                    onChange={(e) =>
-                      setAdminItems(
-                        adminItems.map((v, j) => (i === j ? { ...v, title: e.target.value } : v)),
-                      )
-                    }
-                  />
-                  <textarea
-                    className="w-full rounded-lg border border-slate-200 px-3 py-1.5 text-xs text-slate-700"
-                    rows={3}
-                    value={b.body}
-                    onChange={(e) =>
-                      setAdminItems(
-                        adminItems.map((v, j) => (i === j ? { ...v, body: e.target.value } : v)),
-                      )
-                    }
-                  />
-                </article>
+                  {link.label}
+                </a>
               ))}
             </div>
           </div>
-        </section>
-      )}
+        )}
+      </header>
 
       {/* SECTION 1: HERO & KPI HIGHLIGHTS */}
-      <section
-        id="top"
-        className="relative overflow-hidden border-b border-[#C89B3C]/30 bg-[#0B1F3A] text-white"
-      >
+      <section className="relative overflow-hidden bg-gradient-to-br from-[#07162B] via-[#0B1F3A] to-[#11315B] text-white border-b-4 border-[#C89B3C]">
         <div
+          className="pointer-events-none absolute -right-24 -top-24 h-80 w-80 rounded-full bg-[#C89B3C]/15 blur-3xl"
           aria-hidden="true"
-          className="pointer-events-none absolute inset-0 bg-[radial-gradient(ellipse_at_top_right,rgba(200,155,60,0.14),transparent_58%)]"
         />
-        <div className="relative mx-auto max-w-6xl px-4 py-14 sm:px-6 sm:py-20 lg:py-24">
+        <div className="relative mx-auto max-w-6xl px-4 py-14 sm:px-6 sm:py-20">
           <div className="max-w-3xl">
-            <div className="inline-flex items-center gap-2 rounded-full border border-[#C89B3C]/40 bg-[#C89B3C]/10 px-3.5 py-1.5 text-xs font-semibold tracking-wide text-[#F3D27A]">
-              <span className="h-1.5 w-1.5 rounded-full bg-[#C89B3C]" />
-              {copy.hero.badge}
-            </div>
+            <span className="inline-flex items-center gap-2 rounded-full border border-[#C89B3C]/50 bg-[#C89B3C]/15 px-3.5 py-1 text-xs font-bold uppercase tracking-wider text-[#F0D182]">
+              <span className="h-1.5 w-1.5 rounded-full bg-[#E5C26E]" />
+              {content.hero.badge}
+            </span>
 
-            <h1 className="mt-6 font-serif text-3xl font-bold leading-[1.15] tracking-tight text-white sm:text-5xl lg:text-[3.35rem]">
-              {copy.hero.headline}
+            <h1 className="mt-5 font-serif text-3xl font-bold leading-[1.14] tracking-tight text-white sm:text-5xl lg:text-[3.35rem]">
+              {content.hero.headline}
             </h1>
 
-            <p className="mt-5 max-w-2xl text-base leading-relaxed text-slate-200/90 sm:text-lg">
-              {copy.hero.subheadline}
+            <p className="mt-5 max-w-2xl text-base leading-relaxed text-slate-200 sm:text-lg">
+              {content.hero.subheadline}
             </p>
 
-            <div className="mt-8 flex flex-col gap-3 sm:flex-row sm:flex-wrap sm:items-center">
+            <div className="mt-8 flex flex-col gap-3 sm:flex-row sm:items-center">
               <a
-                href="#register"
-                className="inline-flex items-center justify-center rounded-lg bg-[#C89B3C] px-6 py-3.5 text-sm font-bold text-[#0B1F3A] shadow-sm transition hover:bg-[#d7ab4b]"
+                href={content.hero.primaryHref}
+                className="inline-flex items-center justify-center rounded-xl bg-[#C89B3C] px-6 py-3.5 text-center text-sm font-extrabold text-[#07162B] shadow-lg shadow-black/20 transition hover:bg-[#d8ad4e] sm:text-base"
               >
-                {copy.hero.primaryCta}
+                {content.hero.primaryCta}
               </a>
               <a
-                href={lang === 'vi' ? '#hall-of-fame' : '#programs'}
-                className="inline-flex items-center justify-center rounded-lg border border-white/25 bg-white/5 px-6 py-3.5 text-sm font-semibold text-white transition hover:border-white/50 hover:bg-white/10"
+                href={content.hero.secondaryHref}
+                className="inline-flex items-center justify-center rounded-xl border border-white/30 bg-white/10 px-6 py-3.5 text-center text-sm font-bold text-white backdrop-blur-sm transition hover:bg-white/20 sm:text-base"
               >
-                {copy.hero.secondaryCta}
+                {content.hero.secondaryCta}
               </a>
             </div>
           </div>
 
-          {/* 4 Verified KPIs */}
-          <div className="mt-12 grid grid-cols-2 gap-3.5 sm:gap-5 lg:mt-16 lg:grid-cols-4">
-            {copy.hero.kpis.map((kpi) => (
+          {/* 4 KPI Cards */}
+          <div className="mt-12 grid grid-cols-2 gap-3.5 sm:gap-5 lg:grid-cols-4">
+            {content.hero.kpis.map((kpi) => (
               <div
                 key={kpi.value + kpi.label}
-                className="rounded-xl border border-white/12 bg-white/[0.04] p-4 sm:p-5"
+                className="rounded-2xl border border-white/15 bg-white/[0.07] p-4 backdrop-blur-sm sm:p-5"
               >
-                <div className="font-serif text-3xl font-bold tracking-tight text-[#F3D27A] sm:text-4xl">
+                <div className="font-serif text-3xl font-bold tracking-tight text-[#F0D182] sm:text-4xl">
                   {kpi.value}
                 </div>
-                <p className="mt-1.5 text-xs leading-snug text-slate-200/85 sm:text-sm">
+                <p className="mt-1.5 text-xs font-medium leading-snug text-slate-200 sm:text-sm">
                   {kpi.label}
                 </p>
               </div>
@@ -389,122 +380,127 @@ export function Landing({
       </section>
 
       {/* SECTION 2: DATA-DRIVEN PROOF */}
-      <section id="proof" className="mx-auto max-w-6xl px-4 py-16 sm:px-6 sm:py-20">
+      <section id="proof" className="mx-auto max-w-6xl px-4 py-14 sm:px-6 sm:py-20">
         <div className="max-w-3xl">
-          <p className="text-xs font-bold uppercase tracking-[0.18em] text-[#9A7222]">
-            {copy.proof.eyebrow}
+          <p className="text-xs font-extrabold uppercase tracking-[0.2em] text-[#9A7220]">
+            {content.proof.badge}
           </p>
-          <h2 className="mt-2.5 font-serif text-2xl font-bold tracking-tight text-[#0B1F3A] sm:text-4xl">
-            {copy.proof.title}
+          <h2 className="mt-2 font-serif text-2xl font-bold tracking-tight text-[#0B1F3A] sm:text-4xl">
+            {content.proof.title}
           </h2>
           <p className="mt-3 text-sm leading-relaxed text-slate-600 sm:text-base">
-            {copy.proof.subtitle}
+            {content.proof.subtitle}
           </p>
         </div>
 
-        {lang === 'vi' ? (
+        {lang === 'vi' && content.proof.viSchools && content.proof.viTracks ? (
           <div className="mt-10 grid gap-6 lg:grid-cols-2">
-            {/* VI Block 1: School stats */}
-            <div className="rounded-2xl border border-slate-200/90 bg-white p-6 shadow-xs sm:p-7">
-              <h3 className="text-lg font-bold text-[#0B1F3A]">{copy.proof.viSchoolsTitle}</h3>
-              <p className="mt-1 text-xs text-slate-500">{copy.proof.viSchoolsNote}</p>
-              <div className="mt-6 space-y-4">
-                {VI_SCHOOL_STATS.map((item) => (
-                  <div key={item.school}>
-                    <div className="flex items-baseline justify-between gap-2">
-                      <span className="text-sm font-semibold text-[#0B1F3A]">{item.school}</span>
-                      <span className="shrink-0 font-serif text-lg font-bold text-[#004488]">
-                        {item.total}
+            {/* Block 1: Schools breakdown */}
+            <div className="rounded-2xl border border-slate-200 bg-white p-6 shadow-sm">
+              <div className="flex items-center justify-between gap-2 border-b border-slate-100 pb-4">
+                <h3 className="text-lg font-extrabold text-[#0B1F3A]">
+                  Thống kê theo trường (34 học sinh 1590–1600)
+                </h3>
+                <span className="rounded-full bg-[#0B1F3A]/10 px-3 py-1 text-xs font-bold text-[#0B1F3A]">
+                  34 học sinh
+                </span>
+              </div>
+              <div className="mt-5 space-y-4">
+                {content.proof.viSchools.map((s) => (
+                  <div key={s.name}>
+                    <div className="flex items-baseline justify-between gap-3">
+                      <span className="text-sm font-bold text-[#0B1F3A]">{s.name}</span>
+                      <span className="shrink-0 font-serif text-lg font-bold text-[#9A7220]">
+                        {s.count}
                       </span>
                     </div>
                     <div className="mt-1.5 h-2 w-full overflow-hidden rounded-full bg-slate-100">
                       <div
-                        className="h-full rounded-full bg-[#0B1F3A]"
-                        style={{ width: `${Math.max(12, item.percent * 2.5)}%` }}
+                        className="h-full rounded-full bg-gradient-to-r from-[#0B1F3A] to-[#C89B3C]"
+                        style={{ width: `${Math.round((s.count / 11) * 100)}%` }}
                       />
                     </div>
-                    <p className="mt-1 text-xs leading-relaxed text-slate-500">{item.breakdown}</p>
+                    <p className="mt-1 text-xs leading-relaxed text-slate-500">{s.detail}</p>
                   </div>
                 ))}
               </div>
             </div>
 
-            {/* VI Block 2: Decoding 74% non-English */}
-            <div className="rounded-2xl border border-slate-200/90 bg-white p-6 shadow-xs sm:p-7">
-              <div className="flex items-start justify-between gap-4">
-                <div>
-                  <h3 className="text-lg font-bold text-[#0B1F3A]">{copy.proof.viTracksTitle}</h3>
-                  <p className="mt-1 text-xs text-slate-500">{copy.proof.viTracksNote}</p>
+            {/* Block 2: 74% Non-English Track Breakdown */}
+            <div className="rounded-2xl border border-slate-200 bg-white p-6 shadow-sm flex flex-col justify-between">
+              <div>
+                <div className="flex items-center justify-between gap-2 border-b border-slate-100 pb-4">
+                  <h3 className="text-lg font-extrabold text-[#0B1F3A]">
+                    Giải mã 74% không phải Chuyên Anh
+                  </h3>
+                  <span className="rounded-full bg-[#C89B3C]/15 px-3 py-1 text-xs font-bold text-[#8A6417]">
+                    25 / 34 bạn
+                  </span>
                 </div>
-                <span className="shrink-0 rounded-lg border border-[#C89B3C]/40 bg-[#C89B3C]/10 px-3 py-1 font-serif text-xl font-bold text-[#8B651A]">
-                  74%
-                </span>
-              </div>
-              <div className="mt-6 space-y-4">
-                {VI_TRACK_BREAKDOWN.map((track) => (
-                  <div
-                    key={track.label}
-                    className={`rounded-xl border p-4 ${
-                      track.highlight
-                        ? 'border-[#004488]/15 bg-[#F8FAFC]'
-                        : 'border-slate-200/80 bg-white'
-                    }`}
-                  >
-                    <div className="flex items-baseline justify-between gap-2">
-                      <span className="text-sm font-bold text-[#0B1F3A]">{track.label}</span>
-                      <span className="shrink-0 text-sm font-bold text-[#004488]">
-                        {track.count} học sinh ({track.percent}%)
-                      </span>
+                <div className="mt-5 space-y-4">
+                  {content.proof.viTracks.map((t) => (
+                    <div key={t.name} className="rounded-xl border border-slate-100 bg-slate-50/70 p-4">
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="text-sm font-bold text-[#0B1F3A]">{t.name}</span>
+                        <span className="text-sm font-extrabold text-[#0B1F3A]">
+                          {t.count} bạn ({Math.round((t.count / 34) * 100)}%)
+                        </span>
+                      </div>
+                      <div className="mt-2 h-2 w-full overflow-hidden rounded-full bg-slate-200">
+                        <div
+                          className="h-full rounded-full"
+                          style={{
+                            width: `${Math.round((t.count / 34) * 100)}%`,
+                            backgroundColor: t.accent,
+                          }}
+                        />
+                      </div>
+                      <p className="mt-1.5 text-xs text-slate-600">{t.detail}</p>
                     </div>
-                    <div className="mt-2 h-1.5 w-full overflow-hidden rounded-full bg-slate-200/80">
-                      <div
-                        className={`h-full rounded-full ${
-                          track.highlight ? 'bg-[#C89B3C]' : 'bg-slate-400'
-                        }`}
-                        style={{ width: `${Math.max(14, track.percent * 2.2)}%` }}
-                      />
-                    </div>
-                    <p className="mt-1.5 text-xs text-slate-600">{track.detail}</p>
-                  </div>
-                ))}
+                  ))}
+                </div>
               </div>
+              <p className="mt-5 rounded-xl bg-[#0B1F3A] px-4 py-3 text-xs font-medium leading-relaxed text-slate-100">
+                Digital SAT Reading & Writing là bài thi tư duy logic có cấu trúc — không phụ thuộc cảm tính bản ngữ. Học sinh khối Tự nhiên hoàn toàn có thể đạt 1590–1600 ngay từ lớp 10–11.
+              </p>
             </div>
           </div>
         ) : (
+          /* EN Mode: 3 Global Highlight Blocks (No VN specialized school chart) */
           <div className="mt-10 space-y-6">
-            {/* EN Block 1 & 2 */}
             <div className="grid gap-6 md:grid-cols-2">
-              {copy.proof.enHighlights.map((item) => (
+              {content.proof.enHighlights?.map((item) => (
                 <div
                   key={item.title}
-                  className="rounded-2xl border border-slate-200/90 bg-white p-6 shadow-xs sm:p-7"
+                  className="rounded-2xl border border-slate-200 bg-white p-6 shadow-sm"
                 >
-                  <div className="font-serif text-3xl font-bold text-[#004488]">{item.stat}</div>
-                  <h3 className="mt-2 text-lg font-bold text-[#0B1F3A]">{item.title}</h3>
+                  <span className="inline-block rounded-full bg-[#C89B3C]/15 px-3 py-1 text-xs font-extrabold text-[#8A6417]">
+                    {item.stat}
+                  </span>
+                  <h3 className="mt-3 font-serif text-xl font-bold text-[#0B1F3A]">{item.title}</h3>
                   <p className="mt-2.5 text-sm leading-relaxed text-slate-600">{item.body}</p>
                 </div>
               ))}
             </div>
 
-            {/* EN Block 3: Global Alumni Highlights */}
-            <div className="rounded-2xl border border-slate-200/90 bg-white p-6 shadow-xs sm:p-7">
-              <h3 className="text-xs font-bold uppercase tracking-[0.16em] text-[#9A7222]">
-                {copy.proof.enAlumniTitle}
-              </h3>
+            <div className="rounded-2xl border border-[#C89B3C]/35 bg-[#0B1F3A] p-6 text-white shadow-md sm:p-8">
+              <p className="text-xs font-extrabold uppercase tracking-[0.2em] text-[#E5C26E]">
+                {content.proof.enAlumniTitle}
+              </p>
               <div className="mt-5 grid gap-4 md:grid-cols-3">
-                {copy.proof.enAlumni.map((alumnus) => (
+                {content.proof.enAlumni?.map((alum) => (
                   <div
-                    key={alumnus.name}
-                    className="rounded-xl border border-slate-200/80 bg-[#F8FAFC] p-5"
+                    key={alum.name}
+                    className="rounded-xl border border-white/15 bg-white/[0.06] p-4"
                   >
                     <div className="flex items-center justify-between gap-2">
-                      <span className="font-bold text-[#0B1F3A]">{alumnus.name}</span>
-                      <span className="rounded-md bg-[#0B1F3A] px-2.5 py-0.5 text-xs font-bold text-[#F3D27A]">
-                        {alumnus.score}
+                      <strong className="text-base font-bold text-white">{alum.name}</strong>
+                      <span className="shrink-0 rounded-md bg-[#C89B3C] px-2 py-0.5 text-xs font-extrabold text-[#07162B]">
+                        {alum.score}
                       </span>
                     </div>
-                    <p className="mt-2.5 text-sm leading-relaxed text-slate-600">
-                      {alumnus.credential}
+                    <p className="mt-2 text-xs leading-relaxed text-slate-200">
+                      {alum.achievement}
                     </p>
                   </div>
                 ))}
@@ -514,595 +510,567 @@ export function Landing({
         )}
       </section>
 
-      {/* SECTION 3: FULL-NAME HALL OF FAME (34 VERIFIED STUDENTS) */}
-      <section
-        id="hall-of-fame"
-        className="border-y border-slate-200/80 bg-white py-16 sm:py-20"
-      >
+      {/* SECTION 3: FULL-NAME HALL OF FAME (34 STUDENTS) */}
+      <section id="hall-of-fame" className="border-y border-slate-200 bg-white py-14 sm:py-20">
         <div className="mx-auto max-w-6xl px-4 sm:px-6">
-          <div className="flex flex-col justify-between gap-6 lg:flex-row lg:items-end">
+          <div className="flex flex-col gap-6 lg:flex-row lg:items-end lg:justify-between">
             <div className="max-w-2xl">
-              <p className="text-xs font-bold uppercase tracking-[0.18em] text-[#9A7222]">
-                {copy.hallOfFame.eyebrow}
+              <p className="text-xs font-extrabold uppercase tracking-[0.2em] text-[#9A7220]">
+                {content.hallOfFame.badge}
               </p>
-              <h2 className="mt-2.5 font-serif text-2xl font-bold tracking-tight text-[#0B1F3A] sm:text-4xl">
-                {copy.hallOfFame.title}
+              <h2 className="mt-2 font-serif text-2xl font-bold tracking-tight text-[#0B1F3A] sm:text-4xl">
+                {content.hallOfFame.title}
               </h2>
-              <p className="mt-3 text-sm leading-relaxed text-slate-600 sm:text-base">
-                {copy.hallOfFame.subtitle}
+              <p className="mt-2.5 text-sm leading-relaxed text-slate-600 sm:text-base">
+                {content.hallOfFame.subtitle}
               </p>
             </div>
-          </div>
 
-          {/* Filter Tabs & Search */}
-          <div className="mt-8 flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
-            <div className="flex flex-wrap gap-2">
-              {(
-                [
-                  { id: 'all', label: copy.hallOfFame.filterAll },
-                  { id: 1600, label: copy.hallOfFame.filter1600 },
-                  { id: 1590, label: copy.hallOfFame.filter1590 },
-                ] as const
-              ).map((tab) => (
-                <button
-                  key={String(tab.id)}
-                  type="button"
-                  onClick={() => setScoreFilter(tab.id)}
-                  className={`rounded-lg px-3.5 py-2 text-xs font-bold transition sm:text-sm ${
-                    scoreFilter === tab.id
-                      ? 'bg-[#0B1F3A] text-white'
-                      : 'border border-slate-200 bg-[#F8FAFC] text-slate-700 hover:border-slate-300'
-                  }`}
+            {/* Search input */}
+            <div className="w-full lg:w-80">
+              <label className="relative block">
+                <span className="sr-only">{content.hallOfFame.searchPlaceholder}</span>
+                <input
+                  type="search"
+                  value={searchQuery}
+                  onChange={(e) => setSearchQuery(e.target.value)}
+                  placeholder={content.hallOfFame.searchPlaceholder}
+                  className="w-full rounded-xl border border-slate-300 bg-slate-50 py-2.5 pl-4 pr-10 text-sm text-[#0B1F3A] placeholder:text-slate-400 focus:border-[#0B1F3A] focus:bg-white focus:outline-none"
+                />
+                <svg
+                  className="pointer-events-none absolute right-3 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-400"
+                  fill="none"
+                  viewBox="0 0 24 24"
+                  stroke="currentColor"
+                  strokeWidth={2}
                 >
-                  {tab.label}
-                </button>
-              ))}
-            </div>
-
-            <div className="w-full sm:w-72">
-              <input
-                type="search"
-                value={searchQuery}
-                onChange={(e) => setSearchQuery(e.target.value)}
-                placeholder={copy.hallOfFame.searchPlaceholder}
-                className="w-full rounded-lg border border-slate-200 bg-[#F8FAFC] px-3.5 py-2 text-sm text-[#0B1F3A] placeholder:text-slate-400 focus:border-[#004488] focus:bg-white focus:outline-none"
-              />
+                  <path
+                    strokeLinecap="round"
+                    strokeLinejoin="round"
+                    d="M21 21l-4.35-4.35M17 11A6 6 0 1 1 5 11a6 6 0 0 1 12 0z"
+                  />
+                </svg>
+              </label>
             </div>
           </div>
 
-          {/* Student Cards Grid */}
+          {/* Filter Tabs */}
+          <div className="mt-6 flex flex-wrap gap-2">
+            {(
+              [
+                { key: 'all', label: content.hallOfFame.tabAll },
+                { key: '1600', label: content.hallOfFame.tab1600 },
+                { key: '1590', label: content.hallOfFame.tab1590 },
+              ] as const
+            ).map((tab) => (
+              <button
+                key={tab.key}
+                type="button"
+                onClick={() => setScoreFilter(tab.key)}
+                className={`rounded-full px-4 py-2 text-xs font-bold transition sm:text-sm ${
+                  scoreFilter === tab.key
+                    ? 'bg-[#0B1F3A] text-white shadow-sm'
+                    : 'border border-slate-200 bg-slate-50 text-slate-600 hover:border-slate-300 hover:text-[#0B1F3A]'
+                }`}
+              >
+                {tab.label}
+              </button>
+            ))}
+          </div>
+
+          {/* Student Grid */}
           {visibleStudents.length === 0 ? (
-            <div className="mt-8 rounded-xl border border-dashed border-slate-200 py-10 text-center text-sm text-slate-500">
-              {copy.hallOfFame.emptyText}
-            </div>
+            <p className="mt-8 rounded-xl border border-dashed border-slate-300 p-8 text-center text-sm text-slate-500">
+              {content.hallOfFame.emptyState}
+            </p>
           ) : (
-            <div className="mt-6 grid gap-3.5 sm:grid-cols-2 lg:grid-cols-3">
+            <div className="mt-7 grid gap-3.5 sm:grid-cols-2 lg:grid-cols-3">
               {visibleStudents.map((student) => (
                 <article
                   key={student.id}
-                  className="flex flex-col justify-between rounded-xl border border-slate-200/85 bg-[#F8FAFC]/70 p-4 transition hover:border-[#004488]/30 hover:bg-white"
+                  className="flex flex-col justify-between rounded-xl border border-slate-200 bg-[#F8FAFC] p-4 transition hover:border-[#C89B3C]/60 hover:bg-white hover:shadow-sm"
                 >
                   <div className="flex items-start justify-between gap-3">
                     <div className="min-w-0">
-                      <h3 className="truncate text-base font-bold text-[#0B1F3A]">
+                      <span className="text-[11px] font-bold text-slate-400">
+                        #{String(student.id).padStart(2, '0')}
+                      </span>
+                      <h3 className="truncate text-base font-extrabold text-[#0B1F3A]">
                         {student.name}
                       </h3>
-                      <p className="mt-0.5 text-xs font-medium text-slate-500">
-                        {lang === 'vi' ? `Khóa ${student.cohort}` : student.enGradeLabel}
-                      </p>
                     </div>
                     <span
-                      className={`shrink-0 rounded-md px-2.5 py-1 font-serif text-sm font-bold ${
+                      className={`shrink-0 rounded-lg px-2.5 py-1 text-xs font-black tracking-wide ${
                         student.score === 1600
-                          ? 'bg-[#0B1F3A] text-[#F3D27A]'
-                          : 'border border-[#004488]/25 bg-white text-[#004488]'
+                          ? 'bg-[#0B1F3A] text-[#F0D182]'
+                          : 'bg-[#C89B3C]/20 text-[#7D5A13]'
                       }`}
                     >
                       {student.score}
                     </span>
                   </div>
-                  <p className="mt-3 border-t border-slate-200/70 pt-2.5 text-xs leading-relaxed text-slate-600">
-                    {lang === 'vi' ? student.viDetail : student.enDetail}
-                  </p>
+
+                  <div className="mt-3 border-t border-slate-200/70 pt-2.5">
+                    <span className="inline-block rounded bg-slate-200/70 px-2 py-0.5 text-[11px] font-bold text-slate-700">
+                      {lang === 'vi' ? student.birthYear : student.enGrade}
+                    </span>
+                    <p className="mt-1.5 text-xs leading-relaxed text-slate-600">
+                      {lang === 'vi' ? student.viTrack : student.enTrack}
+                    </p>
+                  </div>
                 </article>
               ))}
             </div>
           )}
 
-          {/* Expand / Collapse Button */}
-          {searchQuery.trim().length === 0 && filteredStudents.length > INITIAL_VISIBLE_STUDENTS && (
+          {/* Expand / Collapse button */}
+          {!isSearching && filteredStudents.length > DEFAULT_VISIBLE_COUNT && (
             <div className="mt-8 text-center">
               <button
                 type="button"
-                onClick={() => setShowAllStudents((prev) => !prev)}
-                className="inline-flex items-center justify-center rounded-lg border border-[#0B1F3A]/25 bg-white px-6 py-2.5 text-sm font-semibold text-[#0B1F3A] transition hover:border-[#0B1F3A] hover:bg-slate-50"
+                onClick={() => setShowAllStudents((v) => !v)}
+                className="inline-flex items-center gap-2 rounded-xl border-2 border-[#0B1F3A] bg-white px-6 py-3 text-sm font-extrabold text-[#0B1F3A] transition hover:bg-[#0B1F3A] hover:text-white"
               >
                 {showAllStudents
-                  ? copy.hallOfFame.showLess
-                  : `${copy.hallOfFame.showAll} (${filteredStudents.length})`}
+                  ? content.hallOfFame.collapseLabel
+                  : content.hallOfFame.showAllLabel}
               </button>
             </div>
           )}
         </div>
       </section>
 
-      {/* EDITORIAL SPOTLIGHT SECTION: UNLOCK SAT 1600 BOOK */}
-      <section
-        id="unlock-sat-1600"
-        className="mx-auto max-w-6xl px-4 py-16 sm:px-6 sm:py-20"
-      >
-        <div className="overflow-hidden rounded-2xl border border-slate-200/90 bg-white shadow-xs">
-          <div className="grid items-center gap-10 p-6 sm:p-10 lg:grid-cols-12 lg:gap-12 lg:p-12">
-            {/* Left Column: Minimalist Luxury 3D CSS Book Cover Mockup */}
-            <div className="flex justify-center lg:col-span-5">
-              <div className="relative py-4">
-                {/* Soft editorial floor shadow */}
-                <div
-                  aria-hidden="true"
-                  className="mx-auto h-6 w-52 rounded-full bg-[#0B1F3A]/20 blur-xl"
+      {/* SECTION 4: EDITORIAL SPOTLIGHT — BOOK "UNLOCK SAT 1600" */}
+      <section id="book" className="relative overflow-hidden bg-[#F4F6FA] py-16 sm:py-24">
+        <div className="mx-auto max-w-6xl px-4 sm:px-6">
+          <div className="rounded-3xl border border-[#C89B3C]/30 bg-white p-6 shadow-[0_20px_50px_-24px_rgba(11,31,58,0.2)] sm:p-10 lg:p-14">
+            <div className="grid items-center gap-10 lg:grid-cols-12 lg:gap-12">
+              {/* Left Column: Book Visual (Top on mobile) */}
+              <div className="lg:col-span-5">
+                <UnlockBookMockup
+                  coverImage={content.bookSpotlight.coverImage}
+                  tagline={content.bookSpotlight.coverTagline}
+                  brand={content.nav.brand}
                 />
-                {/* 3D Book Volume (easy to swap with real cover image in /public later) */}
-                <div className="relative -mt-6 flex h-[360px] w-[256px] flex-col justify-between overflow-hidden rounded-r-xl rounded-l-[3px] border border-[#C89B3C]/45 bg-[#0B1F3A] p-7 text-left shadow-[18px_22px_40px_rgba(11,31,58,0.28)] sm:h-[390px] sm:w-[276px]">
-                  {/* Book spine crease */}
-                  <div
-                    aria-hidden="true"
-                    className="pointer-events-none absolute inset-y-0 left-0 w-4 bg-gradient-to-r from-black/45 via-white/10 to-transparent"
-                  />
-                  {/* Subtle inner gold editorial frame */}
-                  <div
-                    aria-hidden="true"
-                    className="pointer-events-none absolute inset-3.5 rounded-r-md border border-[#C89B3C]/30"
-                  />
+              </div>
 
-                  <div className="relative pl-2">
-                    <p className="text-[10px] font-bold uppercase tracking-[0.22em] text-[#C89B3C]">
-                      {copy.bookSpotlight.coverEyebrow}
-                    </p>
-                    <div className="mt-3 h-px w-10 bg-[#C89B3C]/70" />
-                  </div>
+              {/* Right Column: Editorial Bilingual Content */}
+              <div className="lg:col-span-7">
+                <p className="inline-flex items-center gap-2 text-xs font-extrabold uppercase tracking-[0.2em] text-[#9A7220]">
+                  <span className="h-px w-6 bg-[#C89B3C]" />
+                  {content.bookSpotlight.badge}
+                </p>
 
-                  <div className="relative pl-2">
-                    <div className="font-serif text-3xl font-bold leading-tight tracking-wide text-[#F3D27A] sm:text-[2.1rem]">
-                      {copy.bookSpotlight.coverTitle}
-                    </div>
-                    <p className="mt-3 text-xs font-semibold tracking-wider text-slate-200/90">
-                      {copy.bookSpotlight.coverSubtitle}
-                    </p>
-                  </div>
+                <h2 className="mt-3 font-serif text-3xl font-bold tracking-tight text-[#0B1F3A] sm:text-4xl">
+                  {content.bookSpotlight.headline}
+                </h2>
 
-                  <div className="relative border-t border-[#C89B3C]/25 pl-2 pt-3">
-                    <p className="text-[11px] font-medium tracking-wide text-slate-300">
-                      {copy.bookSpotlight.coverFooter}
-                    </p>
-                  </div>
+                <p className="mt-2 text-base font-bold text-[#1B3A63] sm:text-lg">
+                  {content.bookSpotlight.subtitle}
+                </p>
+
+                <p className="mt-4 text-sm leading-relaxed text-slate-600 sm:text-base">
+                  {content.bookSpotlight.description}
+                </p>
+
+                <ul className="mt-6 space-y-3.5">
+                  {content.bookSpotlight.bullets.map((bullet) => (
+                    <li key={bullet.title} className="flex items-start gap-3">
+                      <span className="mt-1 flex h-5 w-5 shrink-0 items-center justify-center rounded-full bg-[#0B1F3A] text-[#E5C26E]">
+                        <svg
+                          className="h-3 w-3"
+                          fill="none"
+                          viewBox="0 0 24 24"
+                          stroke="currentColor"
+                          strokeWidth={3}
+                        >
+                          <path strokeLinecap="round" strokeLinejoin="round" d="M5 13l4 4L19 7" />
+                        </svg>
+                      </span>
+                      <span className="text-sm leading-relaxed text-slate-700">
+                        <strong className="font-bold text-[#0B1F3A]">{bullet.title}</strong>{' '}
+                        {bullet.detail}
+                      </span>
+                    </li>
+                  ))}
+                </ul>
+
+                {/* Academic Highlight Box — Champagne Gold Left Border */}
+                <div className="mt-7 rounded-r-2xl border-l-4 border-[#C89B3C] bg-[#FBF8F0] p-5">
+                  <p className="text-[11px] font-extrabold uppercase tracking-[0.18em] text-[#8E6919]">
+                    {content.bookSpotlight.academicHighlight.label}
+                  </p>
+                  <p className="mt-2 text-sm leading-relaxed text-[#1E293B]">
+                    {content.bookSpotlight.academicHighlight.content}
+                  </p>
+                  {content.bookSpotlight.academicHighlight.verifiedQuote && (
+                    <blockquote className="mt-3 border-t border-[#C89B3C]/25 pt-3 font-serif italic text-sm text-[#0B1F3A]">
+                      &ldquo;{content.bookSpotlight.academicHighlight.verifiedQuote}&rdquo;
+                    </blockquote>
+                  )}
                 </div>
               </div>
             </div>
-
-            {/* Right Column: Bilingual Editorial Copy */}
-            <div className="lg:col-span-7">
-              <p className="text-xs font-bold uppercase tracking-[0.18em] text-[#9A7222]">
-                {copy.bookSpotlight.badge}
-              </p>
-              <h2 className="mt-2.5 font-serif text-2xl font-bold tracking-tight text-[#0B1F3A] sm:text-4xl">
-                {copy.bookSpotlight.title}
-              </h2>
-              <p className="mt-2 text-sm font-semibold text-[#004488] sm:text-base">
-                {copy.bookSpotlight.subtitle}
-              </p>
-              <p className="mt-4 text-sm leading-relaxed text-slate-600 sm:text-base">
-                {copy.bookSpotlight.description}
-              </p>
-
-              {/* 3 Value Bullets */}
-              <ul className="mt-6 space-y-3.5">
-                {copy.bookSpotlight.bullets.map((b) => (
-                  <li key={b.lead} className="flex gap-3 text-sm leading-relaxed text-slate-700">
-                    <span
-                      aria-hidden="true"
-                      className="mt-2 h-1.5 w-1.5 shrink-0 rounded-full bg-[#C89B3C]"
-                    />
-                    <span>
-                      <strong className="font-semibold text-[#0B1F3A]">{b.lead}</strong> {b.body}
-                    </span>
-                  </li>
-                ))}
-              </ul>
-
-              {/* Academic Highlight Box — Champagne Gold Left Accent */}
-              <div className="mt-7 rounded-r-xl border border-slate-200/80 border-l-4 border-l-[#C89B3C] bg-[#F8FAFC] p-4 sm:p-5">
-                <p className="text-[11px] font-bold uppercase tracking-[0.16em] text-[#8B651A]">
-                  {copy.bookSpotlight.academicBoxLabel}
-                </p>
-                <p className="mt-2 text-sm leading-relaxed text-slate-700">
-                  {copy.bookSpotlight.academicBoxBody}
-                </p>
-              </div>
-            </div>
           </div>
         </div>
       </section>
 
-      {/* SECTION 4: 4-PILLAR ECOSYSTEM */}
-      <section
-        id="ecosystem"
-        className="border-y border-slate-200/80 bg-white py-16 sm:py-20"
-      >
-        <div className="mx-auto max-w-6xl px-4 sm:px-6">
-          <div className="max-w-3xl">
-            <p className="text-xs font-bold uppercase tracking-[0.18em] text-[#9A7222]">
-              {copy.ecosystem.eyebrow}
-            </p>
-            <h2 className="mt-2.5 font-serif text-2xl font-bold tracking-tight text-[#0B1F3A] sm:text-4xl">
-              {copy.ecosystem.title}
-            </h2>
-            <p className="mt-3 text-sm leading-relaxed text-slate-600 sm:text-base">
-              {copy.ecosystem.subtitle}
-            </p>
-          </div>
-
-          <div className="mt-10 grid gap-5 sm:grid-cols-2">
-            {copy.ecosystem.pillars.map((pillar) => (
-              <article
-                key={pillar.number}
-                className="rounded-2xl border border-slate-200/90 bg-[#F8FAFC]/60 p-6 transition hover:border-[#004488]/30 hover:bg-white sm:p-7"
-              >
-                <span className="font-serif text-sm font-bold tracking-widest text-[#9A7222]">
-                  {pillar.number}
-                </span>
-                <h3 className="mt-2 text-lg font-bold text-[#0B1F3A]">{pillar.title}</h3>
-                <p className="mt-2.5 text-sm leading-relaxed text-slate-600">{pillar.body}</p>
-              </article>
-            ))}
-          </div>
-        </div>
-      </section>
-
-      {/* SECTION 5: PROGRAMS & TUITION (DISTINCT FOR VI vs EN) */}
-      <section id="programs" className="mx-auto max-w-6xl px-4 py-16 sm:px-6 sm:py-20">
+      {/* SECTION 5: 4-PILLAR LEARNING ECOSYSTEM */}
+      <section id="ecosystem" className="mx-auto max-w-6xl px-4 py-14 sm:px-6 sm:py-20">
         <div className="max-w-3xl">
-          <p className="text-xs font-bold uppercase tracking-[0.18em] text-[#9A7222]">
-            {copy.programs.eyebrow}
+          <p className="text-xs font-extrabold uppercase tracking-[0.2em] text-[#9A7220]">
+            {content.ecosystem.badge}
           </p>
-          <h2 className="mt-2.5 font-serif text-2xl font-bold tracking-tight text-[#0B1F3A] sm:text-4xl">
-            {copy.programs.title}
+          <h2 className="mt-2 font-serif text-2xl font-bold tracking-tight text-[#0B1F3A] sm:text-4xl">
+            {content.ecosystem.title}
           </h2>
           <p className="mt-3 text-sm leading-relaxed text-slate-600 sm:text-base">
-            {copy.programs.subtitle}
+            {content.ecosystem.subtitle}
           </p>
         </div>
 
-        {lang === 'vi' ? (
-          <div className="mt-10 overflow-hidden rounded-2xl border border-[#0B1F3A]/15 bg-white shadow-xs">
-            <div className="border-b border-[#C89B3C]/30 bg-[#0B1F3A] px-6 py-6 text-white sm:px-8">
-              <span className="inline-block rounded-full border border-[#C89B3C]/50 bg-[#C89B3C]/15 px-3 py-1 text-xs font-bold tracking-wide text-[#F3D27A]">
-                {copy.programs.viClass.badge}
-              </span>
-              <h3 className="mt-3 font-serif text-2xl font-bold sm:text-3xl">
-                {copy.programs.viClass.name}
+        <div className="mt-10 grid gap-5 sm:grid-cols-2 lg:grid-cols-4">
+          {content.ecosystem.pillars.map((pillar) => (
+            <article
+              key={pillar.index}
+              className="flex flex-col rounded-2xl border border-slate-200 bg-white p-6 shadow-sm transition hover:border-[#C89B3C]/60 hover:shadow-md"
+            >
+              <span className="font-serif text-3xl font-bold text-[#C89B3C]">{pillar.index}</span>
+              <h3 className="mt-3 text-base font-extrabold leading-snug text-[#0B1F3A]">
+                {pillar.title}
               </h3>
-              <p className="mt-1.5 text-sm text-slate-200">{copy.programs.viClass.schedule}</p>
-            </div>
-            <div className="p-6 sm:p-8">
-              <p className="text-sm font-semibold text-[#004488]">{copy.programs.viClass.format}</p>
-              <ul className="mt-5 grid gap-3.5 sm:grid-cols-2">
-                {copy.programs.viClass.highlights.map((item) => (
-                  <li key={item} className="flex gap-3 text-sm leading-relaxed text-slate-700">
-                    <span
-                      aria-hidden="true"
-                      className="mt-2 h-1.5 w-1.5 shrink-0 rounded-full bg-[#C89B3C]"
-                    />
-                    <span>{item}</span>
-                  </li>
-                ))}
-              </ul>
-              <div className="mt-8 flex flex-col gap-3 sm:flex-row sm:items-center">
-                <a
-                  href="#register"
-                  className="inline-flex items-center justify-center rounded-lg bg-[#0B1F3A] px-6 py-3 text-sm font-bold text-white transition hover:bg-[#004488]"
-                >
-                  {copy.programs.viClass.ctaPrimary}
-                </a>
-                <a
-                  href="tel:0812358277"
-                  className="inline-flex items-center justify-center rounded-lg border border-slate-300 bg-white px-5 py-3 text-sm font-semibold text-[#0B1F3A] transition hover:border-[#0B1F3A]"
-                >
-                  {copy.programs.viClass.ctaHotline}
-                </a>
-              </div>
-            </div>
-          </div>
-        ) : (
-          <div className="mt-8">
-            <p className="rounded-xl border border-slate-200/90 bg-white p-4 text-sm leading-relaxed text-slate-700">
-              {copy.programs.enPricing.note}
-            </p>
-
-            <div className="mt-6 grid gap-5 lg:grid-cols-3">
-              {copy.programs.enPricing.tiers.map((tier) => (
-                <article
-                  key={tier.name}
-                  className={`flex flex-col justify-between rounded-2xl border p-6 sm:p-7 ${
-                    tier.popular
-                      ? 'border-[#C89B3C] bg-[#0B1F3A] text-white shadow-md'
-                      : 'border-slate-200/90 bg-white text-[#0B1F3A] shadow-xs'
-                  }`}
-                >
-                  <div>
-                    <div className="flex items-center justify-between gap-2">
-                      <h3 className="font-serif text-xl font-bold">{tier.name}</h3>
-                      {tier.badge && (
-                        <span className="rounded-full bg-[#C89B3C] px-2.5 py-0.5 text-[11px] font-bold uppercase tracking-wider text-[#0B1F3A]">
-                          {tier.badge}
-                        </span>
-                      )}
-                    </div>
-                    <p
-                      className={`mt-1 text-xs font-semibold ${
-                        tier.popular ? 'text-[#F3D27A]' : 'text-[#004488]'
-                      }`}
-                    >
-                      {tier.sessions}
-                    </p>
-                    <div className="mt-5 font-serif text-4xl font-bold tracking-tight">
-                      {tier.price}
-                    </div>
-                    <p
-                      className={`mt-1 text-xs font-medium ${
-                        tier.popular ? 'text-slate-300' : 'text-slate-500'
-                      }`}
-                    >
-                      {tier.unitPrice}
-                    </p>
-                    <p
-                      className={`mt-5 border-t pt-4 text-sm leading-relaxed ${
-                        tier.popular
-                          ? 'border-white/15 text-slate-200'
-                          : 'border-slate-200 text-slate-600'
-                      }`}
-                    >
-                      {tier.description}
-                    </p>
-                  </div>
-
-                  <a
-                    href="#register"
-                    className={`mt-7 inline-flex items-center justify-center rounded-lg px-5 py-3 text-sm font-bold transition ${
-                      tier.popular
-                        ? 'bg-[#C89B3C] text-[#0B1F3A] hover:bg-[#d7ab4b]'
-                        : 'bg-[#0B1F3A] text-white hover:bg-[#004488]'
-                    }`}
-                  >
-                    {copy.programs.enPricing.ctaLabel}
-                  </a>
-                </article>
-              ))}
-            </div>
-
-            <p className="mt-6 text-center text-xs font-medium text-slate-600 sm:text-sm">
-              {copy.programs.enPricing.founderAnchor}
-            </p>
-          </div>
-        )}
+              <p className="mt-2.5 text-sm leading-relaxed text-slate-600">{pillar.description}</p>
+            </article>
+          ))}
+        </div>
       </section>
 
-      {/* SECTION 6: DIAGNOSTIC REGISTRATION FORM */}
-      <section
-        id="register"
-        className="border-t border-slate-200/80 bg-white py-16 sm:py-20"
-      >
-        <div className="mx-auto grid max-w-6xl gap-10 px-4 sm:px-6 lg:grid-cols-12 lg:items-start">
-          <div className="lg:col-span-5">
-            <p className="text-xs font-bold uppercase tracking-[0.18em] text-[#9A7222]">
-              {copy.register.eyebrow}
+      {/* SECTION 6: PROGRAMS & TUITION (VI vs EN) */}
+      <section id="programs" className="border-y border-slate-200 bg-white py-14 sm:py-20">
+        <div className="mx-auto max-w-6xl px-4 sm:px-6">
+          <div className="max-w-3xl">
+            <p className="text-xs font-extrabold uppercase tracking-[0.2em] text-[#9A7220]">
+              {content.programs.badge}
             </p>
-            <h2 className="mt-2.5 font-serif text-2xl font-bold tracking-tight text-[#0B1F3A] sm:text-3xl">
-              {copy.register.title}
+            <h2 className="mt-2 font-serif text-2xl font-bold tracking-tight text-[#0B1F3A] sm:text-4xl">
+              {content.programs.title}
             </h2>
             <p className="mt-3 text-sm leading-relaxed text-slate-600 sm:text-base">
-              {copy.register.subtitle}
+              {content.programs.subtitle}
+            </p>
+          </div>
+
+          {lang === 'vi' && content.programs.viClass ? (
+            <div className="mt-10 overflow-hidden rounded-3xl border border-[#C89B3C]/40 bg-gradient-to-br from-[#0B1F3A] to-[#12335E] p-6 text-white shadow-xl sm:p-10">
+              <div className="grid gap-8 lg:grid-cols-12 lg:items-center">
+                <div className="lg:col-span-8">
+                  <span className="inline-block rounded-full bg-[#C89B3C] px-3.5 py-1 text-xs font-extrabold uppercase tracking-wider text-[#07162B]">
+                    {content.programs.viClass.tag}
+                  </span>
+                  <h3 className="mt-4 font-serif text-2xl font-bold text-white sm:text-3xl">
+                    {content.programs.viClass.name}
+                  </h3>
+                  <p className="mt-2 text-sm font-medium text-[#F0D182]">
+                    {content.programs.viClass.schedule}
+                  </p>
+                  <div className="mt-3 flex flex-wrap gap-2 text-xs text-slate-200">
+                    <span className="rounded-lg border border-white/20 bg-white/10 px-3 py-1.5">
+                      {content.programs.viClass.format}
+                    </span>
+                    <span className="rounded-lg border border-white/20 bg-white/10 px-3 py-1.5">
+                      {content.programs.viClass.teacher}
+                    </span>
+                  </div>
+                  <ul className="mt-6 space-y-2.5 text-sm text-slate-100">
+                    {content.programs.viClass.points.map((pt) => (
+                      <li key={pt} className="flex items-start gap-2.5">
+                        <span className="mt-1.5 h-1.5 w-1.5 shrink-0 rounded-full bg-[#E5C26E]" />
+                        <span>{pt}</span>
+                      </li>
+                    ))}
+                  </ul>
+                </div>
+
+                <div className="rounded-2xl border border-white/15 bg-white/[0.08] p-6 backdrop-blur-sm lg:col-span-4">
+                  <p className="text-xs font-bold uppercase tracking-wider text-[#F0D182]">
+                    {content.programs.viClass.hotlineLabel}
+                  </p>
+                  <a
+                    href={content.programs.viClass.hotlineHref}
+                    className="mt-1 block font-serif text-3xl font-bold text-white hover:text-[#F0D182]"
+                  >
+                    {content.programs.viClass.hotlineDisplay}
+                  </a>
+                  <a
+                    href="#register"
+                    className="mt-5 block w-full rounded-xl bg-[#C89B3C] px-5 py-3.5 text-center text-sm font-extrabold text-[#07162B] shadow-md transition hover:bg-[#d8ad4e]"
+                  >
+                    {content.programs.viClass.primaryCta}
+                  </a>
+                </div>
+              </div>
+            </div>
+          ) : (
+            content.programs.enPricing && (
+              <div className="mt-8">
+                <p className="rounded-xl border border-slate-200 bg-slate-50 px-5 py-4 text-sm leading-relaxed text-slate-700">
+                  {content.programs.enPricing.transparencyNote}
+                </p>
+
+                <div className="mt-7 grid gap-6 lg:grid-cols-3">
+                  {content.programs.enPricing.packages.map((pkg) => (
+                    <article
+                      key={pkg.name}
+                      className={`relative flex flex-col justify-between rounded-2xl p-6 transition ${
+                        pkg.featured
+                          ? 'border-2 border-[#C89B3C] bg-[#0B1F3A] text-white shadow-xl'
+                          : 'border border-slate-200 bg-[#F8FAFC] text-[#0B1F3A] shadow-sm'
+                      }`}
+                    >
+                      <div>
+                        <div className="flex items-center justify-between gap-2">
+                          <h3 className="font-serif text-2xl font-bold">{pkg.name}</h3>
+                          {pkg.badge && (
+                            <span className="rounded-full bg-[#C89B3C] px-3 py-1 text-[11px] font-extrabold uppercase tracking-wider text-[#07162B]">
+                              {pkg.badge}
+                            </span>
+                          )}
+                        </div>
+                        <p
+                          className={`mt-1 text-xs font-bold uppercase tracking-wider ${
+                            pkg.featured ? 'text-[#F0D182]' : 'text-slate-500'
+                          }`}
+                        >
+                          {pkg.sessions}
+                        </p>
+
+                        <div className="mt-5 border-y border-current/15 py-4">
+                          <div className="font-serif text-4xl font-bold">{pkg.price}</div>
+                          <p
+                            className={`mt-1 text-xs font-semibold ${
+                              pkg.featured ? 'text-slate-300' : 'text-slate-600'
+                            }`}
+                          >
+                            {pkg.perSession}
+                          </p>
+                        </div>
+
+                        <p
+                          className={`mt-4 text-sm leading-relaxed ${
+                            pkg.featured ? 'text-slate-200' : 'text-slate-600'
+                          }`}
+                        >
+                          {pkg.idealFor}
+                        </p>
+
+                        <ul className="mt-5 space-y-2.5 text-sm">
+                          {pkg.highlights.map((h) => (
+                            <li key={h} className="flex items-start gap-2.5">
+                              <span
+                                className={`mt-1.5 h-1.5 w-1.5 shrink-0 rounded-full ${
+                                  pkg.featured ? 'bg-[#E5C26E]' : 'bg-[#0B1F3A]'
+                                }`}
+                              />
+                              <span>{h}</span>
+                            </li>
+                          ))}
+                        </ul>
+                      </div>
+
+                      <a
+                        href="#register"
+                        className={`mt-7 block w-full rounded-xl px-4 py-3 text-center text-sm font-extrabold transition ${
+                          pkg.featured
+                            ? 'bg-[#C89B3C] text-[#07162B] hover:bg-[#d8ad4e]'
+                            : 'bg-[#0B1F3A] text-white hover:bg-[#14335e]'
+                        }`}
+                      >
+                        {content.programs.enPricing?.ctaLabel}
+                      </a>
+                    </article>
+                  ))}
+                </div>
+
+                <p className="mt-6 text-center text-sm font-medium text-slate-600">
+                  {content.programs.enPricing.founderAnchor}
+                </p>
+              </div>
+            )
+          )}
+        </div>
+      </section>
+
+      {/* SECTION 7: DIAGNOSTIC REGISTRATION FORM */}
+      <section id="register" className="mx-auto max-w-6xl px-4 py-14 sm:px-6 sm:py-20">
+        <div className="grid gap-8 lg:grid-cols-12 lg:items-start">
+          <div className="lg:col-span-5">
+            <p className="text-xs font-extrabold uppercase tracking-[0.2em] text-[#9A7220]">
+              {content.register.badge}
+            </p>
+            <h2 className="mt-2 font-serif text-2xl font-bold tracking-tight text-[#0B1F3A] sm:text-4xl">
+              {content.register.title}
+            </h2>
+            <p className="mt-3 text-sm leading-relaxed text-slate-600 sm:text-base">
+              {content.register.subtitle}
             </p>
 
-            <div className="mt-7 space-y-3">
+            <div className="mt-6 rounded-2xl border border-slate-200 bg-white p-5 shadow-sm">
+              <p className="text-xs font-bold uppercase tracking-wider text-slate-500">
+                {content.register.contactTitle}
+              </p>
               <a
-                href={copy.register.hotlineHref}
+                href={content.register.contactHref}
                 target={lang === 'en' ? '_blank' : undefined}
                 rel={lang === 'en' ? 'noopener noreferrer' : undefined}
-                className="flex items-center justify-between rounded-xl border border-slate-200 bg-[#F8FAFC] px-4 py-3.5 transition hover:border-[#004488]/40 hover:bg-white"
+                className="mt-1 inline-flex items-center gap-2 font-serif text-2xl font-bold text-[#0B1F3A] hover:text-[#9A7220]"
               >
-                <div>
-                  <div className="text-xs font-medium text-slate-500">
-                    {copy.register.hotlineLabel}
-                  </div>
-                  <div className="mt-0.5 text-base font-bold text-[#0B1F3A]">
-                    {copy.register.hotlineDisplay}
-                  </div>
-                </div>
-                <span className="text-sm font-bold text-[#004488]">→</span>
+                {content.register.contactValue}
               </a>
+              <p className="mt-2 text-xs leading-relaxed text-slate-600">
+                {content.register.contactNote}
+              </p>
+            </div>
 
+            <div className="mt-5">
               <Link
                 href="/diagnostic"
-                className="flex items-center justify-between rounded-xl border border-[#C89B3C]/40 bg-[#C89B3C]/10 px-4 py-3.5 text-sm font-bold text-[#0B1F3A] transition hover:bg-[#C89B3C]/20"
+                className="inline-flex items-center text-sm font-extrabold text-[#0B1F3A] underline decoration-[#C89B3C] decoration-2 underline-offset-4 hover:text-[#9A7220]"
               >
-                <span>{copy.register.openBluebookCta}</span>
+                {content.register.directDiagnosticLabel}
               </Link>
             </div>
           </div>
 
-          <div className="rounded-2xl border border-slate-200/90 bg-[#F8FAFC] p-6 sm:p-8 lg:col-span-7">
+          <div className="rounded-3xl border border-slate-200 bg-white p-6 shadow-md sm:p-8 lg:col-span-7">
             {formSubmitted ? (
               <div className="space-y-4 py-4">
-                <div className="inline-flex rounded-full bg-emerald-100 px-3 py-1 text-xs font-bold text-emerald-800">
-                  {copy.register.submittedTitle}
+                <div className="inline-flex h-12 w-12 items-center justify-center rounded-full bg-emerald-100 text-emerald-700">
+                  <svg className="h-6 w-6" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2.5}>
+                    <path strokeLinecap="round" strokeLinejoin="round" d="M5 13l4 4L19 7" />
+                  </svg>
                 </div>
-                <p className="text-sm leading-relaxed text-slate-700">
-                  {copy.register.submittedBody}
+                <h3 className="font-serif text-2xl font-bold text-[#0B1F3A]">
+                  {content.register.successTitle}
+                </h3>
+                <p className="text-sm leading-relaxed text-slate-600">
+                  {content.register.successBody}
                 </p>
                 <div className="flex flex-wrap gap-3 pt-2">
                   <Link
                     href="/diagnostic"
-                    className="inline-flex items-center justify-center rounded-lg bg-[#0B1F3A] px-5 py-2.5 text-sm font-bold text-white transition hover:bg-[#004488]"
+                    className="rounded-xl bg-[#0B1F3A] px-5 py-3 text-sm font-extrabold text-white transition hover:bg-[#14335e]"
                   >
-                    {copy.register.openBluebookCta}
+                    {content.register.openDiagnosticCta}
                   </Link>
                   <a
-                    href={copy.register.hotlineHref}
+                    href={content.register.contactHref}
                     target={lang === 'en' ? '_blank' : undefined}
                     rel={lang === 'en' ? 'noopener noreferrer' : undefined}
-                    className="inline-flex items-center justify-center rounded-lg border border-slate-300 bg-white px-5 py-2.5 text-sm font-semibold text-[#0B1F3A] hover:border-[#0B1F3A]"
+                    className="rounded-xl border border-slate-300 px-5 py-3 text-sm font-bold text-[#0B1F3A] hover:bg-slate-50"
                   >
-                    {copy.register.hotlineDisplay}
+                    {content.register.contactValue}
                   </a>
                 </div>
               </div>
             ) : (
               <form onSubmit={handleRegisterSubmit} className="space-y-4" noValidate>
-                {lang === 'vi' ? (
-                  <>
-                    <div>
-                      <label className="mb-1.5 block text-xs font-semibold text-slate-700">
-                        {copy.register.viFields.name} *
-                      </label>
-                      <input
-                        type="text"
-                        required
-                        value={formState.name}
-                        onChange={(e) => setFormState({ ...formState, name: e.target.value })}
-                        className="w-full rounded-lg border border-slate-300 bg-white px-3.5 py-2.5 text-sm text-[#0B1F3A] focus:border-[#004488] focus:outline-none"
-                      />
-                    </div>
-                    <div className="grid gap-4 sm:grid-cols-2">
-                      <div>
-                        <label className="mb-1.5 block text-xs font-semibold text-slate-700">
-                          {copy.register.viFields.phone} *
-                        </label>
-                        <input
-                          type="tel"
-                          required
-                          value={formState.contact}
-                          onChange={(e) => setFormState({ ...formState, contact: e.target.value })}
-                          className="w-full rounded-lg border border-slate-300 bg-white px-3.5 py-2.5 text-sm text-[#0B1F3A] focus:border-[#004488] focus:outline-none"
-                        />
-                      </div>
-                      <div>
-                        <label className="mb-1.5 block text-xs font-semibold text-slate-700">
-                          {copy.register.viFields.school}
-                        </label>
-                        <input
-                          type="text"
-                          value={formState.schoolOrScore}
-                          onChange={(e) =>
-                            setFormState({ ...formState, schoolOrScore: e.target.value })
-                          }
-                          className="w-full rounded-lg border border-slate-300 bg-white px-3.5 py-2.5 text-sm text-[#0B1F3A] focus:border-[#004488] focus:outline-none"
-                        />
-                      </div>
-                    </div>
-                    <div>
-                      <label className="mb-1.5 block text-xs font-semibold text-slate-700">
-                        {copy.register.viFields.target}
-                      </label>
-                      <input
-                        type="text"
-                        value={formState.targetOrDate}
-                        onChange={(e) =>
-                          setFormState({ ...formState, targetOrDate: e.target.value })
-                        }
-                        className="w-full rounded-lg border border-slate-300 bg-white px-3.5 py-2.5 text-sm text-[#0B1F3A] focus:border-[#004488] focus:outline-none"
-                      />
-                    </div>
-                  </>
-                ) : (
-                  <>
-                    <div className="grid gap-4 sm:grid-cols-2">
-                      <div>
-                        <label className="mb-1.5 block text-xs font-semibold text-slate-700">
-                          {copy.register.enFields.name} *
-                        </label>
-                        <input
-                          type="text"
-                          required
-                          value={formState.name}
-                          onChange={(e) => setFormState({ ...formState, name: e.target.value })}
-                          className="w-full rounded-lg border border-slate-300 bg-white px-3.5 py-2.5 text-sm text-[#0B1F3A] focus:border-[#004488] focus:outline-none"
-                        />
-                      </div>
-                      <div>
-                        <label className="mb-1.5 block text-xs font-semibold text-slate-700">
-                          {copy.register.enFields.contact} *
-                        </label>
-                        <input
-                          type="text"
-                          required
-                          value={formState.contact}
-                          onChange={(e) => setFormState({ ...formState, contact: e.target.value })}
-                          className="w-full rounded-lg border border-slate-300 bg-white px-3.5 py-2.5 text-sm text-[#0B1F3A] focus:border-[#004488] focus:outline-none"
-                        />
-                      </div>
-                    </div>
-                    <div className="grid gap-4 sm:grid-cols-2">
-                      <div>
-                        <label className="mb-1.5 block text-xs font-semibold text-slate-700">
-                          {copy.register.enFields.currentScore}
-                        </label>
-                        <input
-                          type="text"
-                          value={formState.schoolOrScore}
-                          onChange={(e) =>
-                            setFormState({ ...formState, schoolOrScore: e.target.value })
-                          }
-                          className="w-full rounded-lg border border-slate-300 bg-white px-3.5 py-2.5 text-sm text-[#0B1F3A] focus:border-[#004488] focus:outline-none"
-                        />
-                      </div>
-                      <div>
-                        <label className="mb-1.5 block text-xs font-semibold text-slate-700">
-                          {copy.register.enFields.testDate}
-                        </label>
-                        <input
-                          type="text"
-                          value={formState.targetOrDate}
-                          onChange={(e) =>
-                            setFormState({ ...formState, targetOrDate: e.target.value })
-                          }
-                          className="w-full rounded-lg border border-slate-300 bg-white px-3.5 py-2.5 text-sm text-[#0B1F3A] focus:border-[#004488] focus:outline-none"
-                        />
-                      </div>
-                    </div>
-                    <div>
-                      <label className="mb-1.5 block text-xs font-semibold text-slate-700">
-                        {copy.register.enFields.timezone}
-                      </label>
-                      <input
-                        type="text"
-                        value={formState.timezone}
-                        onChange={(e) => setFormState({ ...formState, timezone: e.target.value })}
-                        className="w-full rounded-lg border border-slate-300 bg-white px-3.5 py-2.5 text-sm text-[#0B1F3A] focus:border-[#004488] focus:outline-none"
-                      />
-                    </div>
-                    <label className="flex items-start gap-3 rounded-lg border border-slate-200 bg-white p-3.5 text-xs leading-relaxed text-slate-700">
-                      <input
-                        type="checkbox"
-                        checked={formState.consent}
-                        onChange={(e) => setFormState({ ...formState, consent: e.target.checked })}
-                        className="mt-0.5 h-4 w-4 shrink-0 accent-[#0B1F3A]"
-                      />
-                      <span>{copy.register.enFields.consentLabel}</span>
+                <div className="grid gap-4 sm:grid-cols-2">
+                  <div>
+                    <label className="block text-xs font-bold uppercase tracking-wide text-slate-700">
+                      {content.register.fields.name} *
                     </label>
-                  </>
+                    <input
+                      type="text"
+                      required
+                      value={formName}
+                      onChange={(e) => setFormName(e.target.value)}
+                      placeholder={content.register.fields.namePlaceholder}
+                      className="mt-1.5 w-full rounded-xl border border-slate-300 px-3.5 py-2.5 text-sm text-[#0B1F3A] focus:border-[#0B1F3A] focus:outline-none"
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-xs font-bold uppercase tracking-wide text-slate-700">
+                      {content.register.fields.contact} *
+                    </label>
+                    <input
+                      type="text"
+                      required
+                      value={formContact}
+                      onChange={(e) => setFormContact(e.target.value)}
+                      placeholder={content.register.fields.contactPlaceholder}
+                      className="mt-1.5 w-full rounded-xl border border-slate-300 px-3.5 py-2.5 text-sm text-[#0B1F3A] focus:border-[#0B1F3A] focus:outline-none"
+                    />
+                  </div>
+                </div>
+
+                <div className="grid gap-4 sm:grid-cols-2">
+                  <div>
+                    <label className="block text-xs font-bold uppercase tracking-wide text-slate-700">
+                      {content.register.fields.third}
+                    </label>
+                    <input
+                      type="text"
+                      value={formThird}
+                      onChange={(e) => setFormThird(e.target.value)}
+                      placeholder={content.register.fields.thirdPlaceholder}
+                      className="mt-1.5 w-full rounded-xl border border-slate-300 px-3.5 py-2.5 text-sm text-[#0B1F3A] focus:border-[#0B1F3A] focus:outline-none"
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-xs font-bold uppercase tracking-wide text-slate-700">
+                      {content.register.fields.fourth}
+                    </label>
+                    <input
+                      type="text"
+                      value={formFourth}
+                      onChange={(e) => setFormFourth(e.target.value)}
+                      placeholder={content.register.fields.fourthPlaceholder}
+                      className="mt-1.5 w-full rounded-xl border border-slate-300 px-3.5 py-2.5 text-sm text-[#0B1F3A] focus:border-[#0B1F3A] focus:outline-none"
+                    />
+                  </div>
+                </div>
+
+                {lang === 'en' && content.register.fields.fifth && (
+                  <div>
+                    <label className="block text-xs font-bold uppercase tracking-wide text-slate-700">
+                      {content.register.fields.fifth}
+                    </label>
+                    <input
+                      type="text"
+                      value={formFifth}
+                      onChange={(e) => setFormFifth(e.target.value)}
+                      placeholder={content.register.fields.fifthPlaceholder}
+                      className="mt-1.5 w-full rounded-xl border border-slate-300 px-3.5 py-2.5 text-sm text-[#0B1F3A] focus:border-[#0B1F3A] focus:outline-none"
+                    />
+                  </div>
+                )}
+
+                {lang === 'en' && content.register.fields.checkboxLabel && (
+                  <label className="flex items-start gap-3 rounded-xl border border-[#C89B3C]/40 bg-[#FBF8F0] p-3.5 cursor-pointer">
+                    <input
+                      type="checkbox"
+                      checked={enAgreed}
+                      onChange={(e) => setEnAgreed(e.target.checked)}
+                      className="mt-0.5 h-4 w-4 shrink-0 rounded border-slate-300 accent-[#0B1F3A]"
+                      required
+                    />
+                    <span className="text-xs leading-relaxed text-slate-700">
+                      {content.register.fields.checkboxLabel}
+                    </span>
+                  </label>
                 )}
 
                 {formError && (
-                  <p className="rounded-lg border border-rose-200 bg-rose-50 px-3.5 py-2 text-xs font-semibold text-rose-700">
+                  <p className="rounded-lg bg-rose-50 px-3.5 py-2.5 text-xs font-semibold text-rose-700">
                     {formError}
                   </p>
                 )}
 
                 <button
                   type="submit"
-                  className="w-full rounded-lg bg-[#0B1F3A] px-6 py-3.5 text-sm font-bold text-white transition hover:bg-[#004488]"
+                  className="w-full rounded-xl bg-[#0B1F3A] px-6 py-3.5 text-sm font-extrabold text-white shadow-md transition hover:bg-[#14335e] sm:text-base"
                 >
-                  {copy.register.submitLabel}
+                  {content.register.submitLabel}
                 </button>
               </form>
             )}
@@ -1110,53 +1078,132 @@ export function Landing({
         </div>
       </section>
 
-      {/* FOOTER */}
-      <footer className="border-t border-[#C89B3C]/25 bg-[#0B1F3A] text-slate-300">
-        <div className="mx-auto grid max-w-6xl gap-8 px-4 py-12 sm:px-6 md:grid-cols-3">
-          <div>
-            <div className="text-sm font-black tracking-[0.14em] text-white">
-              {copy.nav.brand}
-            </div>
-            <p className="mt-2.5 text-xs leading-relaxed text-slate-400">{copy.footer.tagline}</p>
-          </div>
-          <div>
-            <div className="text-xs font-bold uppercase tracking-widest text-[#F3D27A]">
-              {copy.footer.lmsLinksTitle}
-            </div>
-            <ul className="mt-3 space-y-2 text-sm">
-              <li>
-                <Link href="/login" className="transition hover:text-white">
-                  {copy.footer.lmsLogin}
-                </Link>
-              </li>
-              <li>
-                <Link href="/diagnostic" className="transition hover:text-white">
-                  {copy.footer.lmsDiagnostic}
-                </Link>
-              </li>
-            </ul>
-          </div>
-          <div>
-            <div className="text-xs font-bold uppercase tracking-widest text-[#F3D27A]">
-              {copy.footer.contactTitle}
-            </div>
-            <ul className="mt-3 space-y-2 text-sm">
-              <li>
-                <a
-                  href={copy.register.hotlineHref}
-                  target={lang === 'en' ? '_blank' : undefined}
-                  rel={lang === 'en' ? 'noopener noreferrer' : undefined}
-                  className="transition hover:text-white"
+      {/* PRESERVED ADMIN DRAG-AND-DROP BLOCK EDITOR (ONLY WHEN edit === true ON /admin/landing) */}
+      {edit && (
+        <section className="border-t-2 border-dashed border-[#C89B3C] bg-amber-50/40 py-10">
+          <div className="mx-auto max-w-6xl px-4 sm:px-6">
+            <h2 className="text-lg font-extrabold text-[#0B1F3A]">
+              Chỉnh sửa các khối nổi bật (Admin /admin/landing)
+            </h2>
+            <div className="mt-4 grid gap-5 md:grid-cols-3">
+              {items.map((b, i) => (
+                <article
+                  key={i}
+                  className="panel space-y-3"
+                  draggable
+                  onDragStart={() => setDragIndex(i)}
+                  onDragOver={(e) => e.preventDefault()}
+                  onDrop={() => moveAdminBlock(dragIndex, i)}
                 >
-                  {copy.register.hotlineLabel}: {copy.register.hotlineDisplay}
-                </a>
-              </li>
-            </ul>
+                  <strong className="text-sky-700">0{i + 1}</strong>
+                  <input
+                    className="w-full"
+                    value={b.title}
+                    onChange={(e) =>
+                      setItems(items.map((v, j) => (i === j ? { ...v, title: e.target.value } : v)))
+                    }
+                  />
+                  <textarea
+                    className="w-full"
+                    rows={4}
+                    value={b.body}
+                    onChange={(e) =>
+                      setItems(items.map((v, j) => (i === j ? { ...v, body: e.target.value } : v)))
+                    }
+                  />
+                  <div className="bar">
+                    <button type="button" className="quiet" onClick={() => moveAdminBlock(i, i - 1)}>
+                      ←
+                    </button>
+                    <button type="button" className="quiet" onClick={() => moveAdminBlock(i, i + 1)}>
+                      →
+                    </button>
+                    <button
+                      type="button"
+                      disabled={items.length < 2}
+                      onClick={() => setItems(items.filter((_, j) => j !== i))}
+                    >
+                      Gỡ khối
+                    </button>
+                  </div>
+                </article>
+              ))}
+            </div>
+            <div className="bar mt-5">
+              <span className="text-sm text-slate-600">Kéo thả các khối để đổi thứ tự</span>
+              <button
+                type="button"
+                className="quiet"
+                onClick={() => setItems([...items, { title: 'Mục mới', body: '' }])}
+              >
+                Thêm khối
+              </button>
+              <button
+                type="button"
+                className="action"
+                onClick={async () => {
+                  const r = await fetch('/api/admin/landing', {
+                    method: 'POST',
+                    body: JSON.stringify({ items }),
+                  });
+                  setAdminMsg(
+                    r.ok ? 'Đã cập nhật trang chủ.' : 'Kiểm tra tiêu đề và nội dung từng khối.',
+                  );
+                }}
+              >
+                Lưu trang chủ
+              </button>
+              {adminMsg && <span className="text-sm font-semibold text-[#0B1F3A]">{adminMsg}</span>}
+            </div>
           </div>
-        </div>
-        <div className="border-t border-white/10">
-          <div className="mx-auto max-w-6xl px-4 py-4 text-xs text-slate-400 sm:px-6">
-            {copy.footer.copyright}
+        </section>
+      )}
+
+      {/* FOOTER (PRESERVING ALL LMS ROUTES) */}
+      <footer className="bg-[#07162B] text-slate-300 border-t border-white/10">
+        <div className="mx-auto max-w-6xl px-4 py-12 sm:px-6">
+          <div className="grid gap-8 md:grid-cols-3">
+            <div>
+              <strong className="font-serif text-lg font-bold tracking-wide text-white">
+                {content.footer.brand}
+              </strong>
+              <p className="mt-2 text-sm leading-relaxed text-slate-400">
+                {content.footer.tagline}
+              </p>
+            </div>
+
+            <div>
+              <p className="text-xs font-extrabold uppercase tracking-wider text-[#E5C26E]">
+                {content.footer.lmsLinksTitle}
+              </p>
+              <ul className="mt-3 space-y-2 text-sm">
+                {content.footer.lmsLinks.map((lnk) => (
+                  <li key={lnk.href}>
+                    <Link href={lnk.href} className="hover:text-white transition">
+                      {lnk.label}
+                    </Link>
+                  </li>
+                ))}
+              </ul>
+            </div>
+
+            <div>
+              <p className="text-xs font-extrabold uppercase tracking-wider text-[#E5C26E]">
+                {content.footer.contactTitle}
+              </p>
+              <a
+                href={content.footer.contactHref}
+                target={lang === 'en' ? '_blank' : undefined}
+                rel={lang === 'en' ? 'noopener noreferrer' : undefined}
+                className="mt-3 inline-block text-sm font-semibold text-white hover:text-[#F0D182]"
+              >
+                {content.footer.contactDisplay}
+              </a>
+            </div>
+          </div>
+
+          <div className="mt-10 border-t border-white/10 pt-6 text-xs text-slate-500">
+            {content.footer.copyright}
           </div>
         </div>
       </footer>
