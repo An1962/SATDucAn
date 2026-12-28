@@ -113,9 +113,56 @@ export function matchAttendanceNames(
 
   return { matched, ambiguous, unmatched };
 }
+export function splitList(value: unknown): string[] {
+  return String(value ?? '')
+    .split(/[,;\r\n]+/)
+    .map((s) => s.trim())
+    .filter(Boolean);
+}
+
+export function parseEmailList(value: unknown): string[] {
+  const seen = new Set<string>();
+  const out: string[] = [];
+  for (const item of splitList(value)) {
+    const email = item.toLowerCase();
+    if (/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(email) && !seen.has(email)) {
+      seen.add(email);
+      out.push(email);
+    }
+  }
+  return out;
+}
+
+export function cleanPhoneList(value: unknown): string | null {
+  const seen = new Set<string>();
+  const out: string[] = [];
+  for (const item of splitList(value)) {
+    const p = cleanPhone(item);
+    if (p && !seen.has(p)) {
+      seen.add(p);
+      out.push(p);
+    }
+  }
+  return out.length ? out.join(', ') : null;
+}
+
+export function mergeUniqueValues(existing: string | null | undefined, incoming: string | null | undefined, isEmail = false): string | null {
+  const seen = new Set<string>();
+  const out: string[] = [];
+  for (const item of [...splitList(existing), ...splitList(incoming)]) {
+    const key = isEmail ? item.toLowerCase() : normalized(item);
+    if (!key || seen.has(key)) continue;
+    seen.add(key);
+    out.push(isEmail ? item.toLowerCase() : item);
+  }
+  return out.length ? out.join(', ') : null;
+}
+
 export function parseContact(raw: Record<string, unknown>) {
   const keys = Object.entries(raw).map(([k, v]) => [normalized(k), String(v ?? '').trim()]);
   const find = (...names: string[]) => keys.find(([k, v]) => v && names.includes(k))?.[1] || '';
+  const rawParentEmail = find('parentemail', 'emailcuaphuhuynh', 'emailphuhuynh');
+  const parsedParentEmails = parseEmailList(rawParentEmail);
   return {
     full_name: find('fullname', 'hotenhocsinh', 'hovatenhocsinh', 'hotenhocvien'),
     email: find('email', 'emailcuahocsinh', 'emailhocsinh', 'studentemail', 'emailhocvien').toLowerCase(),
@@ -123,10 +170,11 @@ export function parseContact(raw: Record<string, unknown>) {
       find('phone', 'studentphone', 'sodienthoaihocsinh', 'sdthocsinh', 'sodienthoaicuahocsinh'),
     ),
     parent_name: find('parentname', 'hovatenphuhuynh', 'hotenphuhuynh', 'tenph'),
-    parent_phone: phoneKey(
-      find('parentphone', 'sodienthoaicuaphuhuynh', 'sodienthoaiphuhuynh', 'sdtphuhuynh'),
-    ),
-    parent_email: find('parentemail', 'emailcuaphuhuynh', 'emailphuhuynh').toLowerCase(),
+    parent_phone:
+      cleanPhoneList(
+        find('parentphone', 'sodienthoaicuaphuhuynh', 'sodienthoaiphuhuynh', 'sdtphuhuynh'),
+      ) || '',
+    parent_email: parsedParentEmails.length ? parsedParentEmails.join(', ') : rawParentEmail.toLowerCase(),
     class_code: find('classcode', 'malop', 'lop', 'lopsathocsinhdangtheohoc'),
   };
 }
@@ -214,6 +262,8 @@ function parseRowTimestamp(row: Row): number {
 export function reconcileContactsSmart(students: Row[], parents: Row[], preferLatestParent = true) {
   const byPhone = new Map<string, Set<string>>();
   const byEmail = new Map<string, Set<string>>();
+  const byParentPhone = new Map<string, Set<string>>();
+  const byFullName = new Map<string, Set<string>>();
   const add = (k: string, v: string, map: Map<string, Set<string>>) => {
     if (!k || !v) return;
     if (!map.has(k)) map.set(k, new Set());
@@ -223,117 +273,154 @@ export function reconcileContactsSmart(students: Row[], parents: Row[], preferLa
     const s = parseContact(row);
     add(s.phone, s.email, byPhone);
     add(s.email, s.phone, byEmail);
-  }
-
-  // Track which student phones have multiple distinct parent emails.
-  // If a student has at least one parent_email distinct from their own student email,
-  // ignore rows where parent_email accidentally repeats the student's own email.
-  const allParentEmailsByKey = new Map<string, Set<string>>();
-  const distinctParentEmailsByKey = new Map<string, Set<string>>();
-  for (const row of parents) {
-    const p = parseContact(row);
-    const key = p.phone || p.email;
-    if (!key || !p.parent_email) continue;
-    add(key, p.parent_email, allParentEmailsByKey);
-    const studentEmails = byPhone.get(p.phone);
-    const isSameAsStudent =
-      (p.email && p.parent_email === p.email) || (studentEmails && studentEmails.has(p.parent_email));
-    if (!isSameAsStudent) {
-      add(key, p.parent_email, distinctParentEmailsByKey);
+    for (const pp of splitList(s.parent_phone)) {
+      add(pp, s.email, byParentPhone);
+    }
+    if (s.full_name && s.email) {
+      add(normalized(s.full_name), s.email, byFullName);
     }
   }
-  const multiParentPhones = new Set<string>();
-  for (const [k, allSet] of allParentEmailsByKey.entries()) {
-    const effective = distinctParentEmailsByKey.get(k)?.size ? distinctParentEmailsByKey.get(k)! : allSet;
-    if (effective.size > 1) multiParentPhones.add(k);
-  }
 
-  // Pick the best parent row per student key by:
-  // 1) valid parent_email -> 2) parent_email distinct from student's own email -> 3) newest Timestamp -> 4) later row index
-  const bestByKey = new Map<
-    string,
-    { idx: number; hasEmail: number; isDistinctParentEmail: number; ts: number }
-  >();
-  parents.forEach((row, idx) => {
-    const p = parseContact(row);
-    const key = p.phone || p.email;
-    if (!key) return;
-    if (!p.parent_email && !p.parent_phone && !p.parent_name) return;
-
-    const emails = byPhone.get(p.phone);
-    const studentEmail = p.email || (emails?.size === 1 ? [...emails][0] : '');
-    const hasEmail = p.parent_email && p.parent_email.includes('@') ? 1 : 0;
-    const isDistinctParentEmail =
-      hasEmail && (!studentEmail || p.parent_email.toLowerCase() !== studentEmail.toLowerCase()) ? 1 : 0;
-    const ts = parseRowTimestamp(row);
-
-    const prev = bestByKey.get(key);
-    const isBetter =
-      !prev ||
-      hasEmail > prev.hasEmail ||
-      (hasEmail === prev.hasEmail && isDistinctParentEmail > prev.isDistinctParentEmail) ||
-      (hasEmail === prev.hasEmail &&
-        isDistinctParentEmail === prev.isDistinctParentEmail &&
-        (ts > prev.ts || (ts === prev.ts && idx > prev.idx)));
-
-    if (isBetter) {
-      bestByKey.set(key, { idx, hasEmail, isDistinctParentEmail, ts });
-    }
-  });
+  // Group parent rows by resolved student identity (student email if uniquely inferred, else student phone)
+  // so 2 parents of the same student (e.g. Father + Mother) are merged cleanly instead of conflicting.
+  type ResolvedParent = {
+    row: Row;
+    idx: number;
+    p: ReturnType<typeof parseContact>;
+    resolvedEmail: string;
+    studentKey: string;
+    identityConflict: boolean;
+    ts: number;
+  };
 
   let identityConflicts = 0;
-  const pairs: Array<{ row: Row; conflict: boolean; skippedOlder: boolean }> = [];
-
-  parents.forEach((row, idx) => {
+  const resolved: ResolvedParent[] = parents.map((row, idx) => {
     const p = parseContact(row);
-    const key = p.phone || p.email;
-    const emails = byPhone.get(p.phone);
-    const inferred = emails?.size === 1 ? [...emails][0] : '';
-    const email = p.email || inferred;
+    const emailsFromPhone = p.phone ? byPhone.get(p.phone) : undefined;
+    let inferred = emailsFromPhone?.size === 1 ? [...emailsFromPhone][0] : '';
 
+    if (!inferred && !p.email) {
+      // Fallback 1: unique match via parent_phone listed on student sheet
+      const pPhones = splitList(p.parent_phone);
+      const viaParentPhone = new Set<string>();
+      for (const pp of pPhones) {
+        const hit = byParentPhone.get(pp);
+        if (hit) hit.forEach((em) => viaParentPhone.add(em));
+      }
+      if (viaParentPhone.size === 1) {
+        inferred = [...viaParentPhone][0];
+      }
+    }
+
+    if (!inferred && !p.email && p.full_name) {
+      // Fallback 2: 100% unique full_name across the entire student sheet
+      const viaName = byFullName.get(normalized(p.full_name));
+      if (viaName?.size === 1) {
+        inferred = [...viaName][0];
+      }
+    }
+
+    const email = p.email || inferred;
     const identityConflict =
-      (emails?.size || 0) > 1 ||
-      !!(p.email && inferred && p.email !== inferred) ||
+      (emailsFromPhone?.size || 0) > 1 ||
+      !!(p.email && emailsFromPhone?.size === 1 && !emailsFromPhone.has(p.email)) ||
       !!(
         email &&
         p.phone &&
         byEmail.has(email) &&
+        byEmail.get(email)!.size > 0 &&
         (!byEmail.get(email)!.has(p.phone) || byEmail.get(email)!.size > 1)
       );
 
     if (identityConflict) identityConflicts++;
 
-    const hasDistinctParent = Boolean(key && (distinctParentEmailsByKey.get(key)?.size || 0) > 0);
-    const isSelfEmailRow = Boolean(
-      hasDistinctParent &&
-        p.parent_email &&
-        ((email && p.parent_email === email) || (emails && emails.has(p.parent_email))),
-    );
-    const multiParentConflict = !preferLatestParent && Boolean(key && multiParentPhones.has(key));
-    const chosenIdx = key ? bestByKey.get(key)?.idx : undefined;
-    const skippedOlder =
-      isSelfEmailRow || (preferLatestParent && Boolean(key) && chosenIdx !== undefined && chosenIdx !== idx);
-
-    pairs.push({
-      row: email && !p.email ? { studentemail: email, ...row } : row,
-      conflict: identityConflict || multiParentConflict,
-      skippedOlder,
-    });
+    return {
+      row,
+      idx,
+      p,
+      resolvedEmail: email,
+      studentKey: email || p.phone || '',
+      identityConflict,
+      ts: parseRowTimestamp(row),
+    };
   });
 
+  // Group non-conflicting rows by studentKey to merge multiple parents (names, phones, emails)
+  const grouped = new Map<string, ResolvedParent[]>();
+  const passthrough: Array<{ row: Row; conflict: boolean; skippedOlder: boolean }> = [];
+
+  for (const item of resolved) {
+    if (!item.studentKey || item.identityConflict) {
+      passthrough.push({
+        row: item.resolvedEmail && !item.p.email ? { studentemail: item.resolvedEmail, ...item.row } : item.row,
+        conflict: item.identityConflict,
+        skippedOlder: false,
+      });
+      continue;
+    }
+    if (!grouped.has(item.studentKey)) grouped.set(item.studentKey, []);
+    grouped.get(item.studentKey)!.push(item);
+  }
+
+  let multiParentCount = 0;
+  const mergedPairs: Array<{ row: Row; conflict: boolean; skippedOlder: boolean }> = [...passthrough];
+
+  for (const items of grouped.values()) {
+    // Sort chronologically (newest last) so merged fields preserve latest priority
+    items.sort((a, b) => a.ts - b.ts || a.idx - b.idx);
+    const studentEmail = items.find((i) => i.resolvedEmail)?.resolvedEmail || '';
+
+    const allEmails: string[] = [];
+    const distinctEmails: string[] = [];
+    let mergedNames: string | null = null;
+    let mergedPhones: string | null = null;
+
+    for (const item of items) {
+      mergedNames = mergeUniqueValues(mergedNames, item.p.parent_name, false);
+      mergedPhones = cleanPhoneList([mergedPhones, item.p.parent_phone].filter(Boolean).join(', '));
+      for (const em of parseEmailList(item.p.parent_email)) {
+        if (!allEmails.includes(em)) allEmails.push(em);
+        if (!studentEmail || em !== studentEmail.toLowerCase()) {
+          if (!distinctEmails.includes(em)) distinctEmails.push(em);
+        }
+      }
+    }
+
+    const effectiveEmails = distinctEmails.length > 0 ? distinctEmails : allEmails;
+    if (effectiveEmails.length > 1) multiParentCount++;
+
+    const latestItem = items[items.length - 1];
+    const baseRow: Row = {
+      ...(studentEmail && !latestItem.p.email ? { studentemail: studentEmail } : {}),
+      parent_name: mergedNames || latestItem.p.parent_name,
+      parent_phone: mergedPhones || latestItem.p.parent_phone,
+      parent_email: effectiveEmails.join(', '),
+      ...latestItem.row,
+    };
+
+    mergedPairs.push({
+      row: baseRow,
+      conflict: false,
+      skippedOlder: false,
+    });
+  }
+
   return {
-    pairs: pairs.filter((p) => !p.skippedOlder),
+    pairs: mergedPairs,
     identityConflicts,
-    multiParentCount: multiParentPhones.size,
+    multiParentCount,
   };
 }
 
 // Only student identifiers can link a parent response to a learner.
 export function enrichStudentsWithParents(students: Row[], parents: Row[]): Row[] {
-  const candidates = parents.map(parseContact).filter((p) => p.parent_email && p.parent_email.includes('@'));
+  const candidates = parents.map(parseContact).filter((p) => parseEmailList(p.parent_email).length > 0);
   return students.map((row) => {
     const s = parseContact(row);
-    if (s.parent_email && (!s.email || s.parent_email !== s.email)) return row;
+    const existingEmails = parseEmailList(s.parent_email);
+    const hasDistinctExisting = existingEmails.some((e) => !s.email || e !== s.email.toLowerCase());
+    if (hasDistinctExisting) return row;
+
     const rawMatches = candidates.filter(
       (p) => (s.phone && p.phone === s.phone) || (s.email && p.email === s.email),
     );
@@ -343,17 +430,28 @@ export function enrichStudentsWithParents(students: Row[], parents: Row[]): Row[
       )
     )
       return row;
-    const distinctMatches = s.email
-      ? rawMatches.filter((p) => p.parent_email.toLowerCase() !== s.email.toLowerCase())
-      : rawMatches;
-    const matches = distinctMatches.length > 0 ? distinctMatches : rawMatches;
-    if (new Set(matches.map((p) => p.parent_email)).size !== 1) return row;
-    const hit = matches[matches.length - 1];
+
+    const allEmails: string[] = [];
+    const distinctEmails: string[] = [];
+    let mergedNames: string | null = s.parent_name || null;
+    let mergedPhones: string | null = s.parent_phone || null;
+    for (const m of rawMatches) {
+      mergedNames = mergeUniqueValues(mergedNames, m.parent_name, false);
+      mergedPhones = cleanPhoneList([mergedPhones, m.parent_phone].filter(Boolean).join(', '));
+      for (const em of parseEmailList(m.parent_email)) {
+        if (!allEmails.includes(em)) allEmails.push(em);
+        if (!s.email || em !== s.email.toLowerCase()) {
+          if (!distinctEmails.includes(em)) distinctEmails.push(em);
+        }
+      }
+    }
+    const chosen = distinctEmails.length > 0 ? distinctEmails : allEmails;
+    if (!chosen.length) return row;
     return {
       ...row,
-      parent_email: hit.parent_email,
-      parent_name: s.parent_name || hit.parent_name,
-      parent_phone: s.parent_phone || hit.parent_phone,
+      parent_email: chosen.join(', '),
+      parent_name: mergedNames || s.parent_name,
+      parent_phone: mergedPhones || s.parent_phone,
     };
   });
 }

@@ -169,9 +169,24 @@ function sender(raw = process.env.BREVO_FROM?.trim() || process.env.SMTP_FROM?.t
   if (!validMailbox(email)) return null;
   return { email, name: address?.[1]?.trim().replace(/^"|"$/g, '') || 'SAT Thủ Khoa Đức An' };
 }
+export function parseMailboxList(value: string): string[] {
+  const seen = new Set<string>();
+  const out: string[] = [];
+  for (const part of String(value || '').split(/[,;\r\n]+/)) {
+    const email = part.trim().toLowerCase();
+    if (validMailbox(email) && !seen.has(email)) {
+      seen.add(email);
+      out.push(email);
+    }
+  }
+  return out;
+}
+
 async function brevo(key: string, letter?: { subject: string; recipientEmail: string; html: string }) {
   const from = sender();
   if (!from) return { status: 'failed', message: 'Kiểm tra địa chỉ gửi BREVO_FROM hoặc SMTP_FROM.' };
+  const recipients = letter ? parseMailboxList(letter.recipientEmail) : [];
+  if (letter && recipients.length === 0) return { status: 'failed', message: 'Email không hợp lệ.' };
   try {
     const response = await fetch('https://api.brevo.com/v3/' + (letter ? 'smtp/email' : 'account'), {
       method: letter ? 'POST' : 'GET',
@@ -182,7 +197,7 @@ async function brevo(key: string, letter?: { subject: string; recipientEmail: st
       body: letter
         ? JSON.stringify({
             sender: from,
-            to: [{ email: letter.recipientEmail }],
+            to: recipients.map((email) => ({ email })),
             subject: letter.subject,
             htmlContent: letter.html,
           })
@@ -263,8 +278,10 @@ export async function sendParentReportEmail(params: {
   html: string;
   deliveryKey?: string;
 }) {
-  const { reportId, recipientEmail, subject, html, deliveryKey } = params;
-  if (!validMailbox(recipientEmail)) return { status: 'failed', errorMessage: 'Email không hợp lệ.' };
+  const { reportId, subject, html, deliveryKey } = params;
+  const mailboxes = parseMailboxList(params.recipientEmail);
+  if (!mailboxes.length) return { status: 'failed', errorMessage: 'Email không hợp lệ.' };
+  const recipientEmail = mailboxes.join(', ');
   const key = apiKey();
   const smtp = key ? null : transport();
   if (!key && !smtp) {

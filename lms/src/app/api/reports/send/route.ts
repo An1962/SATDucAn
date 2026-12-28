@@ -4,8 +4,8 @@ import { prisma } from '@/lib/db';
 import { requireRole } from '@/lib/auth';
 import {
   buildParentReportEmailHtml,
+  parseMailboxList,
   sendParentReportEmail,
-  validMailbox,
   verifyMail,
 } from '@/lib/email/mailer';
 import { createParentReportRecord, ReportConflict } from '@/lib/sat/report-builder';
@@ -26,7 +26,8 @@ export async function POST(req: NextRequest) {
       String(body.periodLabel || '').trim() ||
       'Báo cáo ' + new Date().toLocaleDateString('vi-VN', { timeZone: 'Asia/Ho_Chi_Minh' });
     const testEmail = String(body.testEmail || '').trim();
-    if (mode === 'test' && !validMailbox(testEmail)) return invalid('Nhập đúng một địa chỉ email nhận thử.');
+    if (mode === 'test' && parseMailboxList(testEmail).length === 0)
+      return invalid('Nhập ít nhất một địa chỉ email nhận thử hợp lệ.');
     async function prepare(studentId: string, preview: boolean) {
       const taComment = mode === 'batch' ? '' : String(body.taComment || '');
       return (
@@ -112,7 +113,7 @@ export async function POST(req: NextRequest) {
     for (const { user } of members) {
       const parentEmail = user.parentEmail?.trim() || '';
       const row = { studentId: user.id, studentName: user.fullName, parentEmail };
-      if (!parentEmail || !validMailbox(parentEmail)) {
+      if (!parentEmail || parseMailboxList(parentEmail).length === 0) {
         results.push({ ...row, status: parentEmail ? 'skipped_invalid_email' : 'skipped_no_email' });
         continue;
       }

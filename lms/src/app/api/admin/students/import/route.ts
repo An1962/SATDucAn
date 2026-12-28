@@ -10,6 +10,9 @@ import {
   reconcileContactsSmart,
   enrichStudentsWithParents,
   parseContact,
+  parseEmailList,
+  cleanPhoneList,
+  mergeUniqueValues,
   normalized,
   matchContact,
 } from '@/lib/roster';
@@ -58,8 +61,7 @@ export async function POST(req: NextRequest) {
     const conflicts = new Set<number>();
     let parents = false,
       automatic = false,
-      remote = false,
-      preferLatestParent = false;
+      remote = false;
     if (req.headers.get('content-type')?.includes('multipart/form-data')) {
       const form = await req.formData(),
         file = form.get('file');
@@ -100,7 +102,6 @@ export async function POST(req: NextRequest) {
           return NextResponse.json({ error: 'Admin cần liên kết Google Sheets trước.' }, { status: 400 });
         const sheets = await contactWorkbook(settings.id);
         const preferLatest = body.preferLatestParent !== false;
-        preferLatestParent = preferLatest;
         if (!automatic && !parents && body.targetClass) {
           const group = await prisma.class.findFirst({
             where: { id: String(body.targetClass), status: 'active' },
@@ -198,7 +199,12 @@ export async function POST(req: NextRequest) {
         continue;
       }
       const valid = (v: string) => /^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(v);
-      if ((email && !valid(email)) || (!parents && !email) || (parentEmail && !valid(parentEmail))) {
+      const validParentEmails = parentEmail ? parseEmailList(parentEmail) : [];
+      if (
+        (email && !valid(email)) ||
+        (!parents && !email) ||
+        (parentEmail && validParentEmails.length === 0)
+      ) {
         fail('Kiểm tra email học sinh và phụ huynh.');
         continue;
       }
@@ -245,32 +251,23 @@ export async function POST(req: NextRequest) {
       let userId: string;
       if (existingUser) {
         userId = existingUser.id;
-        const canReplaceParentEmail =
-          parents &&
-          Boolean(parentEmail) &&
-          Boolean(existingUser.parentEmail) &&
-          existingUser.parentEmail!.toLowerCase() !== parentEmail &&
-          (preferLatestParent ||
-            existingUser.parentEmail!.toLowerCase() === existingUser.email.toLowerCase());
-
-        if (
-          parents &&
-          parentEmail &&
-          existingUser.parentEmail &&
-          existingUser.parentEmail.toLowerCase() !== parentEmail &&
-          !canReplaceParentEmail
-        ) {
-          fail('Email PH khác hồ sơ đã có. Đối chiếu trước khi sửa.');
-          continue;
-        }
+        const mergedParentEmailsRaw = mergeUniqueValues(
+          existingUser.parentEmail,
+          validParentEmails.join(', '),
+          true,
+        );
+        const allMergedEmails = parseEmailList(mergedParentEmailsRaw);
+        const distinctMergedEmails = allMergedEmails.filter(
+          (em) => em !== existingUser.email.toLowerCase(),
+        );
+        const finalParentEmail =
+          (distinctMergedEmails.length > 0 ? distinctMergedEmails : allMergedEmails).join(', ') || null;
 
         const data = {
           phone: existingUser.phone || phone || null,
-          parentName: existingUser.parentName || parentName || null,
-          parentPhone: existingUser.parentPhone || parentPhone || null,
-          parentEmail: canReplaceParentEmail
-            ? parentEmail
-            : existingUser.parentEmail || parentEmail || null,
+          parentName: mergeUniqueValues(existingUser.parentName, parentName, false),
+          parentPhone: cleanPhoneList([existingUser.parentPhone, parentPhone].filter(Boolean).join(', ')),
+          parentEmail: finalParentEmail,
         };
         if (Object.entries(data).some(([k, v]) => existingUser[k as keyof typeof existingUser] !== v)) {
           pendingUpdates.push({ id: userId, data });

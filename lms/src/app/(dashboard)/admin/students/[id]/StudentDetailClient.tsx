@@ -62,9 +62,9 @@ export function StudentDetailClient({ studentId }: { studentId: string }) {
   // Form states
   const [fullName, setFullName] = useState('');
   const [phone, setPhone] = useState('');
-  const [parentName, setParentName] = useState('');
-  const [parentPhone, setParentPhone] = useState('');
-  const [parentEmail, setParentEmail] = useState('');
+  const [parentsList, setParentsList] = useState<Array<{ name: string; phone: string; email: string }>>([
+    { name: '', phone: '', email: '' },
+  ]);
   const [targetScore, setTargetScore] = useState('');
   const [newPassword, setNewPassword] = useState('');
   const [selectedCourseId, setSelectedCourseId] = useState('');
@@ -80,9 +80,22 @@ export function StudentDetailClient({ studentId }: { studentId: string }) {
     setAllClasses(data.allClasses || []);
     setFullName(s.fullName);
     setPhone(s.phone || '');
-    setParentName(s.parentName || '');
-    setParentPhone(s.parentPhone || '');
-    setParentEmail(s.parentEmail || '');
+    const splitField = (v: string | null) =>
+      String(v || '')
+        .split(/[,;\r\n]+/)
+        .map((x) => x.trim())
+        .filter(Boolean);
+    const names = splitField(s.parentName);
+    const phones = splitField(s.parentPhone);
+    const emails = splitField(s.parentEmail);
+    const count = Math.max(1, names.length, phones.length, emails.length);
+    setParentsList(
+      Array.from({ length: count }, (_, idx) => ({
+        name: names[idx] || '',
+        phone: phones[idx] || '',
+        email: emails[idx] || '',
+      })),
+    );
     setTargetScore(s.targetScore ? String(s.targetScore) : '');
     if (!selectedCourseId && data.allCourses?.length) setSelectedCourseId(data.allCourses[0].id);
     if (!selectedClassId && data.allClasses?.length) setSelectedClassId(data.allClasses[0].id);
@@ -192,17 +205,20 @@ export function StudentDetailClient({ studentId }: { studentId: string }) {
                 <form
                   onSubmit={(e) => {
                     e.preventDefault();
+                    const joinedNames = parentsList.map((p) => p.name.trim()).filter(Boolean).join(', ');
+                    const joinedPhones = parentsList.map((p) => p.phone.trim()).filter(Boolean).join(', ');
+                    const joinedEmails = parentsList.map((p) => p.email.trim()).filter(Boolean).join(', ');
                     sendPatch(
                       {
                         action: 'update_info',
                         fullName,
                         phone,
-                        parentName,
-                        parentPhone,
-                        parentEmail,
+                        parentName: joinedNames,
+                        parentPhone: joinedPhones,
+                        parentEmail: joinedEmails,
                         targetScore,
                       },
-                      'Đã lưu thông tin học viên.',
+                      'Đã lưu thông tin học viên & danh sách phụ huynh.',
                     );
                   }}
                   className="p-4 rounded-xl bg-slate-50 border border-slate-200 space-y-3"
@@ -230,26 +246,85 @@ export function StudentDetailClient({ studentId }: { studentId: string }) {
                       className="px-3 py-2 border border-slate-300 rounded-lg text-sm bg-white"
                     />
                   </div>
-                  <div className="grid grid-cols-2 gap-2">
-                    <input
-                      className="border rounded-lg p-2"
-                      placeholder="Họ tên phụ huynh"
-                      value={parentName}
-                      onChange={(e) => setParentName(e.target.value)}
-                    />
-                    <input
-                      type="email"
-                      value={parentEmail}
-                      onChange={(e) => setParentEmail(e.target.value)}
-                      placeholder="Email phụ huynh"
-                      className="px-3 py-2 border border-slate-300 rounded-lg text-sm bg-white"
-                    />
-                    <input
-                      value={parentPhone}
-                      onChange={(e) => setParentPhone(e.target.value.replace(/[\s.\-()]/g, ''))}
-                      placeholder="SĐT phụ huynh (không dấu cách)"
-                      className="px-3 py-2 border border-slate-300 rounded-lg text-sm bg-white"
-                    />
+                  <div className="space-y-2 pt-1">
+                    <div className="flex items-center justify-between">
+                      <span className="text-xs font-bold text-slate-700">
+                        Phụ huynh (hỗ trợ nhiều PH / nhiều Email nhận điểm)
+                      </span>
+                      <button
+                        type="button"
+                        onClick={() =>
+                          setParentsList((prev) => [...prev, { name: '', phone: '', email: '' }])
+                        }
+                        className="px-2.5 py-1 rounded-md bg-blue-50 border border-blue-200 text-[#003366] text-xs font-bold hover:bg-blue-100 cursor-pointer"
+                      >
+                        + Thêm phụ huynh
+                      </button>
+                    </div>
+                    {parentsList.map((p, idx) => (
+                      <div
+                        key={idx}
+                        className="p-2.5 rounded-lg bg-white border border-slate-200 space-y-2"
+                      >
+                        <div className="flex items-center justify-between">
+                          <span className="text-[11px] font-bold text-slate-500">
+                            Phụ huynh #{idx + 1}
+                          </span>
+                          {parentsList.length > 1 && (
+                            <button
+                              type="button"
+                              onClick={() =>
+                                setParentsList((prev) => prev.filter((_, j) => j !== idx))
+                              }
+                              className="text-xs font-bold text-red-600 hover:underline cursor-pointer"
+                            >
+                              Xóa
+                            </button>
+                          )}
+                        </div>
+                        <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
+                          <input
+                            value={p.name}
+                            onChange={(e) =>
+                              setParentsList((prev) =>
+                                prev.map((row, j) =>
+                                  j === idx ? { ...row, name: e.target.value } : row,
+                                ),
+                              )
+                            }
+                            placeholder="Họ tên phụ huynh"
+                            className="px-2.5 py-1.5 border border-slate-300 rounded-lg text-sm bg-white"
+                          />
+                          <input
+                            type="email"
+                            value={p.email}
+                            onChange={(e) =>
+                              setParentsList((prev) =>
+                                prev.map((row, j) =>
+                                  j === idx ? { ...row, email: e.target.value } : row,
+                                ),
+                              )
+                            }
+                            placeholder="Email phụ huynh"
+                            className="px-2.5 py-1.5 border border-slate-300 rounded-lg text-sm bg-white"
+                          />
+                          <input
+                            value={p.phone}
+                            onChange={(e) =>
+                              setParentsList((prev) =>
+                                prev.map((row, j) =>
+                                  j === idx
+                                    ? { ...row, phone: e.target.value.replace(/[\s.\-()]/g, '') }
+                                    : row,
+                                ),
+                              )
+                            }
+                            placeholder="SĐT phụ huynh"
+                            className="px-2.5 py-1.5 border border-slate-300 rounded-lg text-sm bg-white"
+                          />
+                        </div>
+                      </div>
+                    ))}
                   </div>
                   <button className="px-4 py-2 rounded-lg bg-[#003366] text-white font-bold text-xs cursor-pointer">
                     Lưu thông tin

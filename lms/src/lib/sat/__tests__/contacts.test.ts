@@ -37,7 +37,7 @@ it('selects the exact form tabs and joins parent phone to student email only if 
   expect(reconcileContacts([s], [p, { ...p, parentemail: 'other@example.invalid' }])[0].conflict).toBe(true);
 });
 
-it('does not link siblings or copy conflicting email addresses', () => {
+it('does not link siblings or mismatched student emails, and merges multiple parent emails for the same student', () => {
   const pupil = { email: 'a@example.invalid', phone: '0911111111', parent_phone: '0922222222' };
   const ph = { parent_phone: pupil.parent_phone, parent_email: 'parent@example.invalid' };
   const read = (rows: Record<string, string>[]) =>
@@ -50,7 +50,7 @@ it('does not link siblings or copy conflicting email addresses', () => {
       { ...ph, phone: pupil.phone },
       { ...ph, phone: pupil.phone, parent_email: 'second@example.invalid' },
     ]),
-  ).toBe('');
+  ).toBe('parent@example.invalid, second@example.invalid');
 });
 
 it('prefers newer Timestamp and distinct parent email even when older row appears lower in sheet', () => {
@@ -79,4 +79,40 @@ it('prefers newer Timestamp and distinct parent email even when older row appear
   expect(resStrict.pairs).toHaveLength(1);
   expect(resStrict.pairs[0].conflict).toBe(false);
   expect(parseContact(resStrict.pairs[0].row).parent_email).toBe('parent.real@example.invalid');
+});
+
+it('merges two distinct parents (father + mother) for the same student by unique name / parent_phone', () => {
+  const student = {
+    full_name: 'Trương Vũ Tường An',
+    email: 'tuongan241010@gmail.com',
+    phone: '',
+    parent_name: 'Vũ Thị Huyền',
+    parent_phone: '0913040214',
+  };
+  const fatherRow = {
+    Timestamp: '10/9/2026 16:54:22',
+    'Họ tên học sinh': 'Trương Vũ Tường An',
+    'Số điện thoại học sinh': '0936413518',
+    'Họ và tên Phụ huynh': 'Nhữ An Lâm Đức',
+    'Số điện thoại của Phụ huynh': '0936413518',
+    'Email của Phụ Huynh': 'duc@elio.education',
+  };
+  const motherRow = {
+    Timestamp: '10/10/2026 21:17:49',
+    'Họ tên học sinh': 'Trương Vũ Tường An',
+    'Số điện thoại học sinh': '',
+    'Họ và tên Phụ huynh': 'Vũ Thị Huyền',
+    'Số điện thoại của Phụ huynh': '0913040214',
+    'Email của Phụ Huynh': 'huyen.parent@example.invalid',
+  };
+  const res = reconcileContactsSmart([student], [fatherRow, motherRow], true);
+  expect(res.pairs).toHaveLength(1);
+  expect(res.pairs[0].conflict).toBe(false);
+  const parsed = parseContact(res.pairs[0].row);
+  expect(parsed.email).toBe('tuongan241010@gmail.com');
+  expect(parsed.parent_name).toContain('Nhữ An Lâm Đức');
+  expect(parsed.parent_name).toContain('Vũ Thị Huyền');
+  expect(parsed.parent_phone).toContain('0936413518');
+  expect(parsed.parent_phone).toContain('0913040214');
+  expect(parsed.parent_email).toBe('duc@elio.education, huyen.parent@example.invalid');
 });

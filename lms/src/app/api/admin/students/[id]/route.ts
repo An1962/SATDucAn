@@ -2,7 +2,7 @@ import { NextRequest, NextResponse } from 'next/server';
 import bcrypt from 'bcryptjs';
 import { prisma } from '@/lib/db';
 import { requireRole } from '@/lib/auth';
-import { cleanPhone } from '@/lib/roster';
+import { cleanPhone, cleanPhoneList, parseEmailList } from '@/lib/roster';
 
 export async function GET(_req: NextRequest, context: { params: Promise<{ id: string }> }) {
   const auth = await requireRole(['admin', 'ta']);
@@ -80,14 +80,18 @@ export async function PATCH(req: NextRequest, context: { params: Promise<{ id: s
     const action = String(body?.action || '');
 
     if (action === 'update_info') {
+      const normalizedParentEmails =
+        body?.parentEmail != null
+          ? parseEmailList(body.parentEmail).join(', ') || null
+          : undefined;
       const updated = await prisma.user.update({
         where: { id },
         data: {
           fullName: String(body?.fullName || '').trim() || undefined,
           phone: body?.phone != null ? cleanPhone(body.phone) : undefined,
           parentName: body?.parentName == null ? undefined : String(body.parentName).trim() || null,
-          parentPhone: body?.parentPhone != null ? cleanPhone(body.parentPhone) : undefined,
-          parentEmail: body?.parentEmail != null ? String(body.parentEmail).trim() || null : undefined,
+          parentPhone: body?.parentPhone != null ? cleanPhoneList(body.parentPhone) : undefined,
+          parentEmail: normalizedParentEmails,
           targetScore: body?.targetScore ? Number(body.targetScore) : null,
         },
       });
