@@ -1,7 +1,14 @@
 import { MathContent } from '@/components/MathContent';
+import { SkillMasteryChart } from '@/components/SkillMasteryChart';
+import type { SkillMasterySummary } from '@/lib/sat/skill-mastery';
 import Link from 'next/link';
 import { useState, useEffect } from 'react';
-type Data = { due: number; practiced: number; points: { score: number; date: string; section: string }[] };
+type Data = {
+  due: number;
+  practiced: number;
+  points: { score: number; date: string; section: string }[];
+  skillMastery?: SkillMasterySummary;
+};
 export function ProgressChart() {
   const [data, set] = useState<Data>();
   useEffect(() => {
@@ -58,6 +65,11 @@ export function ProgressChart() {
       <Link href="/student/error-logs" className="quiet mt-2">
         Ôn lỗi sai →
       </Link>
+      {data.skillMastery && data.skillMastery.totalAnswered > 0 && (
+        <div className="mt-4">
+          <SkillMasteryChart summary={data.skillMastery} compact />
+        </div>
+      )}
     </details>
   );
 }

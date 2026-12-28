@@ -1,6 +1,8 @@
 'use client';
 
 import { scoreText } from '@/lib/sat/marks';
+import { SkillMasteryChart } from '@/components/SkillMasteryChart';
+import type { SkillMasterySummary } from '@/lib/sat/skill-mastery';
 import { useEffect, useState } from 'react';
 import { useParams } from 'next/navigation';
 
@@ -11,6 +13,7 @@ interface ReportPayload {
   createdAt: string;
   student: { fullName: string };
   class: { name: string; courseLevel: string; scheduleText: string | null };
+  skillMastery?: SkillMasterySummary;
   summary: {
     attendance: {
       totalSessions: number;
@@ -152,6 +155,11 @@ export default function PublicParentReportPage() {
               <p className="text-xs text-slate-500">Chưa có bài kiểm tra nào trong kỳ.</p>
             )}
           </div>
+
+          {/* College Board Skill Mastery Breakdown */}
+          {report.skillMastery && report.skillMastery.totalAnswered > 0 && (
+            <SkillMasteryChart summary={report.skillMastery} compact />
+          )}
 
           {/* Weak Skills */}
           {summary.weakSkills?.length > 0 && (

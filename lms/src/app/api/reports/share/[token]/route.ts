@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { prisma } from '@/lib/db';
+import { getStudentSkillMastery } from '@/lib/sat/skill-mastery';
 
 export async function GET(_req: NextRequest, context: { params: Promise<{ token: string }> }) {
   const { token } = await context.params;
@@ -23,6 +24,8 @@ export async function GET(_req: NextRequest, context: { params: Promise<{ token:
     return NextResponse.json({ error: 'Liên kết báo cáo đã hết hạn.' }, { status: 410 });
   }
 
+  const skillMastery = await getStudentSkillMastery(report.studentId);
+
   return NextResponse.json({
     report: {
       id: report.id,
@@ -32,6 +35,7 @@ export async function GET(_req: NextRequest, context: { params: Promise<{ token:
       student: report.student,
       class: report.class,
       summary: JSON.parse(report.summaryJson || '{}'),
+      skillMastery,
     },
   });
 }

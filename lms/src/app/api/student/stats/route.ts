@@ -1,10 +1,11 @@
 import { requireRole } from '@/lib/auth';
 import { prisma } from '@/lib/db';
+import { getStudentSkillMastery } from '@/lib/sat/skill-mastery';
 export async function GET() {
   const auth = await requireRole(['student']);
   if (auth.error) return auth.error;
   const studentId = auth.user.id;
-  const [scores, practiced, due] = await Promise.all([
+  const [scores, practiced, due, skillMastery] = await Promise.all([
     prisma.attempt.findMany({
       where: { studentId, totalScore: { not: null }, status: { in: ['submitted', 'graded'] } },
       orderBy: { submittedAt: 'desc' },
@@ -19,6 +20,7 @@ export async function GET() {
       where: { attempt: { studentId, status: { in: ['submitted', 'graded'] } }, userAnswer: { not: '' } },
     }),
     prisma.errorLog.count({ where: { studentId, resolved: false, dueAt: { lte: new Date() } } }),
+    getStudentSkillMastery(studentId),
   ]);
   return Response.json({
     points: scores.reverse().map((a) => ({
@@ -28,5 +30,6 @@ export async function GET() {
     })),
     due,
     practiced,
+    skillMastery,
   });
 }
