@@ -1,4 +1,4 @@
-import { enrichStudentsWithParents } from '../../roster';
+import { enrichStudentsWithParents, reconcileContactsSmart } from '../../roster';
 import { describe, it, expect } from 'vitest';
 import { reconcileContacts, contactTab, matchContact, parseContact, phoneKey } from '../../roster';
 describe('import 2 tabs', () => {
@@ -51,4 +51,26 @@ it('does not link siblings or copy conflicting email addresses', () => {
       { ...ph, phone: pupil.phone, parent_email: 'second@example.invalid' },
     ]),
   ).toBe('');
+});
+
+it('prefers newer Timestamp and distinct parent email even when older row appears lower in sheet', () => {
+  const student = {
+    full_name: 'Nguyễn Nam Sang',
+    email: 'student@example.invalid',
+    phone: '0867003228',
+  };
+  const newerParentRow = {
+    Timestamp: '12/21/2026 11:32:49',
+    'Số điện thoại học sinh': '84867003228',
+    'Email của Phụ Huynh': 'parent.real@example.invalid',
+  };
+  const olderStudentEmailRow = {
+    Timestamp: '7/29/2026 19:16:02',
+    'Số điện thoại học sinh': '867003228',
+    'Email của Phụ Huynh': 'student@example.invalid',
+  };
+  const res = reconcileContactsSmart([student], [newerParentRow, olderStudentEmailRow], true);
+  expect(res.pairs).toHaveLength(1);
+  expect(res.pairs[0].conflict).toBe(false);
+  expect(parseContact(res.pairs[0].row).parent_email).toBe('parent.real@example.invalid');
 });

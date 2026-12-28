@@ -192,6 +192,25 @@ export function reconcileContacts(students: Row[], parents: Row[]) {
   });
 }
 
+function parseRowTimestamp(row: Row): number {
+  const entry = Object.entries(row).find(([k]) => {
+    const nk = normalized(k);
+    return nk === 'timestamp' || nk === 'dauthoigian' || nk === 'thoigian';
+  });
+  const raw = String(entry?.[1] ?? '').trim();
+  if (!raw) return 0;
+  const parsed = Date.parse(raw);
+  if (Number.isFinite(parsed)) return parsed;
+  // Fallback for DD/MM/YYYY HH:mm:ss
+  const m = /^(\d{1,2})\/(\d{1,2})\/(\d{4})(?:\s+(\d{1,2}):(\d{2})(?::(\d{2}))?)?/.exec(raw);
+  if (m) {
+    const [, a, b, y, hh = '0', mm = '0', ss = '0'] = m;
+    const d = new Date(Number(y), Number(b) - 1, Number(a), Number(hh), Number(mm), Number(ss)).getTime();
+    if (Number.isFinite(d)) return d;
+  }
+  return 0;
+}
+
 export function reconcileContactsSmart(students: Row[], parents: Row[], preferLatestParent = true) {
   const byPhone = new Map<string, Set<string>>();
   const byEmail = new Map<string, Set<string>>();
@@ -217,19 +236,37 @@ export function reconcileContactsSmart(students: Row[], parents: Row[], preferLa
     if (v.size > 1) multiParentPhones.add(k);
   }
 
-  // If preferLatestParent is true, prefer the latest row WITH a valid parent_email per student key
-  const latestIndexByKey = new Map<string, number>();
-  const latestWithEmailByKey = new Map<string, number>();
+  // If preferLatestParent is true, pick the best parent row per student key by:
+  // 1) valid parent_email -> 2) parent_email distinct from student's own email -> 3) newest Timestamp -> 4) later row index
+  const bestByKey = new Map<
+    string,
+    { idx: number; hasEmail: number; isDistinctParentEmail: number; ts: number }
+  >();
   if (preferLatestParent) {
     parents.forEach((row, idx) => {
       const p = parseContact(row);
       const key = p.phone || p.email;
       if (!key) return;
-      if (p.parent_email || p.parent_phone || p.parent_name) {
-        latestIndexByKey.set(key, idx);
-      }
-      if (p.parent_email && p.parent_email.includes('@')) {
-        latestWithEmailByKey.set(key, idx);
+      if (!p.parent_email && !p.parent_phone && !p.parent_name) return;
+
+      const emails = byPhone.get(p.phone);
+      const studentEmail = p.email || (emails?.size === 1 ? [...emails][0] : '');
+      const hasEmail = p.parent_email && p.parent_email.includes('@') ? 1 : 0;
+      const isDistinctParentEmail =
+        hasEmail && (!studentEmail || p.parent_email.toLowerCase() !== studentEmail.toLowerCase()) ? 1 : 0;
+      const ts = parseRowTimestamp(row);
+
+      const prev = bestByKey.get(key);
+      const isBetter =
+        !prev ||
+        hasEmail > prev.hasEmail ||
+        (hasEmail === prev.hasEmail && isDistinctParentEmail > prev.isDistinctParentEmail) ||
+        (hasEmail === prev.hasEmail &&
+          isDistinctParentEmail === prev.isDistinctParentEmail &&
+          (ts > prev.ts || (ts === prev.ts && idx > prev.idx)));
+
+      if (isBetter) {
+        bestByKey.set(key, { idx, hasEmail, isDistinctParentEmail, ts });
       }
     });
   }
@@ -257,7 +294,7 @@ export function reconcileContactsSmart(students: Row[], parents: Row[], preferLa
     if (identityConflict) identityConflicts++;
 
     const multiParentConflict = !preferLatestParent && multiParentPhones.has(p.phone);
-    const chosenIdx = key ? (latestWithEmailByKey.get(key) ?? latestIndexByKey.get(key)) : undefined;
+    const chosenIdx = key ? bestByKey.get(key)?.idx : undefined;
     const skippedOlder = preferLatestParent && Boolean(key) && chosenIdx !== undefined && chosenIdx !== idx;
 
     pairs.push({
