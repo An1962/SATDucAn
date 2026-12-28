@@ -130,6 +130,7 @@ export function EmailReportActions({
   const failed = recipients.filter((p) => results.some((r) => r.studentId === p.id && r.status === 'failed'));
   return (
     <fieldset disabled={busy} className="space-y-3 min-w-0 w-full">
+      <p className="font-semibold">Sẽ gửi email cho {chosen.length} học sinh đã chọn</p>
       <details className="border rounded-lg p-3">
         <summary className="cursor-pointer font-semibold">
           Chọn người nhận · {chosen.length}/{recipients.length} học sinh

@@ -272,6 +272,15 @@ test('Published standalone exam opens for student, supports reports and hides an
     const frame = student.frameLocator('iframe[title="SAT Bluebook Runner"]');
     await expect(frame.locator('#question-text-area .katex').first()).toBeVisible({ timeout: 15000 });
     await expect(frame.locator('#header-test-title')).toHaveText(title);
+    await frame.getByRole('button', { name: 'Hỏi bài / Báo lỗi' }).click();
+    const ask = frame.getByRole('dialog');
+    await ask.locator('textarea').fill('QA modal ' + title);
+    const asked = student.waitForResponse(
+      (r) => r.url().endsWith('/api/issues') && r.request().method() === 'POST',
+    );
+    await ask.getByRole('button', { name: 'Gửi' }).click();
+    expect((await asked).ok()).toBeTruthy();
+    await ask.getByRole('button', { name: 'Đóng' }).click();
     await frame.locator('#spr-input').fill('42');
     await frame.locator('#mark-btn').click();
     await expect(frame.locator('#spr-input')).toHaveValue('42');
@@ -302,12 +311,23 @@ test('Published standalone exam opens for student, supports reports and hides an
       (r: { description: string }) => r.description === title,
     );
     expect(
-      (await page.request.patch('/api/issues', { data: { id: issue.id, response: 'QA reply' } })).ok(),
+      (
+        await page.request.patch('/api/issues', { data: { id: issue.id, batch: true, response: 'QA reply' } })
+      ).ok(),
     ).toBeTruthy();
     expect(
       (await (await student.request.get('/api/issues')).json()).find((r: { id: string }) => r.id === issue.id)
         .response,
     ).toBe('QA reply');
+    const notices = await (await student.request.get('/api/notifications')).json();
+    const reply = notices.items.find((n: { type: string }) => n.type === 'qa_reply');
+    expect(reply.isRead).toBe(false);
+    expect((await student.request.patch('/api/notifications', { data: { id: reply.id } })).ok()).toBe(true);
+    expect(
+      (
+        await student.request.patch('/api/issues', { data: { id: issue.id, response: 'forbidden' } })
+      ).status(),
+    ).toBe(403);
     await student.setViewportSize({ width: 375, height: 812 });
     await student.goto('/student');
     await expect(
@@ -444,7 +464,10 @@ test('Class deadline, student submission, saved marks and private parent updates
     await expect(page.getByText(task.title, { exact: true })).toBeVisible();
     await expect(page.getByText('1/2 đã nộp')).toBeVisible();
     await page.goto('/ta/gradebook/' + classId);
-    await page.getByPlaceholder('Điểm', { exact: true }).first().fill('8.5');
+    await page.getByRole('button', { name: 'Xem bài nộp' }).first().click();
+    await expect(page.getByRole('dialog')).toContainText('QA translation');
+    await page.getByRole('dialog').getByRole('spinbutton').fill('8.5');
+    await page.getByRole('button', { name: 'Áp dụng vào bảng điểm' }).click();
     await page.getByRole('button', { name: 'Chưa nộp (0)' }).nth(1).click();
     await page.getByLabel('Nhận xét ' + first.email, { exact: true }).fill('QA private A');
     await page.getByLabel('Nhận xét ' + second.email, { exact: true }).fill('QA private B');
@@ -460,6 +483,12 @@ test('Class deadline, student submission, saved marks and private parent updates
       return (await res.json()).sessionId;
     };
     const sessionId = await save();
+    const file = await page.request.get('/api/admin/history?classId=' + classId);
+    expect(file.ok()).toBeTruthy();
+    const x = await import('xlsx');
+    const book = x.read(await file.body());
+    expect(book.SheetNames).toHaveLength(3);
+    expect(x.utils.sheet_to_csv(book.Sheets['Lịch sử từng buổi'])).toContain('QA private A');
     const load = async () =>
       (await page.request.get('/api/' + path + '/gradebook?sessionId=' + sessionId)).json();
     const saved = await load();
@@ -568,6 +597,25 @@ test('TA inspects timing, solutions and wrong answers on a class webtest', async
     await expect(dialog.locator('.katex').first()).toBeVisible();
     await dialog.getByText('Lời giải', { exact: true }).click();
     await expect(dialog.getByText('Subtract two.')).toBeVisible();
+    const logs = async () => (await (await student.request.get('/api/error-logs')).json()).logs;
+    const original = (await logs()).find((l: { questionId: string }) => l.questionId === q);
+    expect(original).toBeTruthy();
+    const review = await (
+      await student.request.post('/api/error-logs/practice-set', { data: { errorLogIds: [original.id] } })
+    ).json();
+    const again = await (
+      await student.request.post('/api/attempts', { data: { assignmentId: review.assignmentId } })
+    ).json();
+    expect(
+      (
+        await student.request.post('/api/attempts/' + again.attempt.id, {
+          data: { elapsedSec: 10, userAnswers: { [again.runnerPayload.questions[0].id]: '4' } },
+        })
+      ).ok(),
+    ).toBe(true);
+    const after = (await logs()).find((l: { id: string }) => l.id === original.id);
+    expect(after.stage).toBeGreaterThan(original.stage);
+    expect(Date.parse(after.dueAt)).toBeGreaterThan(Date.now());
     await page.keyboard.press('Escape');
     await expect(dialog).toBeHidden();
   } finally {
@@ -611,4 +659,97 @@ test('Private mistake practice stays open on failed save and resumes the same at
   );
   await page.locator('article a[href="/exam/' + attempt.assignmentId + '"]').click();
   expect((await (await resume).json()).attempt.id).toBe(attempt.id);
+});
+test('Landing VI and EN create real leads and admin can follow up', async ({ page }) => {
+  const label = 'QA Lead ' + Date.now();
+  for (const lang of ['vi', 'en']) {
+    await page.goto('/?lang=' + lang + '#register');
+    const form = page.locator('#register form');
+    if (lang === 'en') await form.locator('input[type=checkbox]').check();
+    await form
+      .locator('input[type=text]')
+      .nth(0)
+      .fill(label + lang);
+    await form.locator('input[type=text]').nth(1).fill('qa@example.invalid');
+    const saved = page.waitForResponse((r) => r.url().endsWith('/api/public/leads'));
+    await form.locator('button[type=submit]').click();
+    expect((await saved).status()).toBe(201);
+    await expect(form).toHaveCount(0);
+  }
+  await login(page, 'admin');
+  await page.goto('/admin/leads');
+  await page.getByLabel('Nguồn đăng ký').selectOption('landing_en');
+  const row = page.locator('form').filter({ hasText: label + 'en' });
+  await expect(row).toBeVisible();
+  await row.locator('select').selectOption('contacted');
+  await row.locator('textarea').fill('QA callback');
+  await row.getByRole('button', { name: 'Lưu' }).click();
+  await expect(row.locator('output')).toHaveText('Đã lưu');
+  await page.reload();
+  await expect(row.locator('textarea')).toHaveValue('QA callback');
+});
+test('Student progress, vocabulary migration and staff access boundaries', async ({
+  page,
+  browser,
+  baseURL,
+}) => {
+  await login(page, 'student');
+  for (const url of ['admin/history?classId=invalid', 'admin/submission?id=invalid', 'admin/leads'])
+    expect((await page.request.get('/api/' + url)).status()).toBe(403);
+  const { courses, user } = await (await page.request.get('/api/student/courses')).json();
+  const c = courses.find((c: { slug: string }) => c.slug === 'sat-mastery-1500');
+  const lesson = c.sections
+    .flatMap((s: { lessons: unknown[] }) => s.lessons)
+    .find(
+      (l: { lessonType: string; contentUrl: string }) =>
+        l.contentUrl && ['video_embed', 'document_pdf'].includes(l.lessonType),
+    );
+  expect(lesson).toBeTruthy();
+  const url = '/api/student/lessons/' + lesson.id + '/progress';
+  const first = await page.request.post(url);
+  expect(first.ok()).toBeTruthy();
+  expect((await (await page.request.post(url)).json()).id).toBe((await first.json()).id);
+  const me = await (await page.request.get('/api/auth/me')).json();
+  const word = 'study' + Date.now();
+  await page.evaluate(
+    ({ key, word }) =>
+      localStorage.setItem(
+        key,
+        JSON.stringify([
+          { word, vietnamese: 'học', synonyms: [], antonyms: [], examples: [], quizzes: [], suggestions: [] },
+        ]),
+      ),
+    { key: 'sat_vocab_' + me.user.id + '_history', word },
+  );
+  const loaded = page.waitForResponse(
+    (r) => r.url().endsWith('/api/vocabulary/history') && r.request().method() === 'GET',
+  );
+  await page.goto('/student/vocab');
+  expect((await (await loaded).json()).some((e: { word: string }) => e.word === word)).toBe(true);
+  const other = await browser.newPage({ baseURL });
+  try {
+    await login(other, 'ta');
+    expect((await other.request.get('/api/vocabulary/history')).status()).toBe(403);
+    expect((await other.request.post(url)).status()).toBe(403);
+    const admin = await (await other.request.get('/api/admin/courses/' + c.id)).json();
+    expect(
+      admin.progress.some(
+        (r: { userId: string; lessonId: string }) => r.userId === me.user.id && r.lessonId === lesson.id,
+      ),
+    ).toBe(true);
+    expect(admin.learners.some((l: { email: string }) => l.email === user.email)).toBe(true);
+    await other.goto('/admin/qa');
+    await expect(other.getByRole('heading', { name: 'Hỏi đáp & báo lỗi' })).toBeVisible();
+  } finally {
+    await other.close();
+  }
+  const device = await browser.newPage({ baseURL });
+  try {
+    await login(device, 'student');
+    const history = await (await device.request.get('/api/vocabulary/history')).json();
+    expect(history.some((e: { word: string }) => e.word === word)).toBe(true);
+    expect((await device.request.delete('/api/vocabulary/history?word=' + word)).ok()).toBeTruthy();
+  } finally {
+    await device.close();
+  }
 });

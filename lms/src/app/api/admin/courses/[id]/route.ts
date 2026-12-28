@@ -82,13 +82,38 @@ export async function GET(_req: NextRequest, context: { params: Promise<{ id: st
       })
     : [];
 
-  return NextResponse.json({
-    course,
-    allInstructors,
-    allExams,
-    allClasses,
-    attempts,
+  const progress = await prisma.lessonProgress.findMany({
+    where: { lessonId: { in: course.sections.flatMap((s) => s.lessons.map((l) => l.id)) } },
+    select: { lessonId: true, userId: true },
   });
+  const grants = await prisma.classCourse.findMany({ where: { courseId: id } });
+  const learners = await prisma.user.findMany({
+    where: {
+      role: 'student',
+      OR: [
+        {
+          id: {
+            in: [
+              ...progress.map((p) => p.userId),
+              ...attempts.map((a) => a.studentId),
+              ...course.enrollments.map((e) => e.user.id),
+            ],
+          },
+        },
+        {
+          classMemberships: {
+            some: {
+              classId: { in: grants.map((g) => g.classId) },
+              memberRole: 'student',
+              class: { status: 'active' },
+            },
+          },
+        },
+      ],
+    },
+    select: { id: true, fullName: true, email: true, phone: true },
+  });
+  return NextResponse.json({ progress, learners, course, allInstructors, allExams, allClasses, attempts });
 }
 
 export async function PATCH(req: NextRequest, context: { params: Promise<{ id: string }> }) {

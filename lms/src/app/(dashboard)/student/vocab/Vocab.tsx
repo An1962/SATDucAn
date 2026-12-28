@@ -17,6 +17,7 @@ interface VocabExample {
 }
 
 interface VocabEntry {
+  mastered?: boolean;
   word: string;
   phonetic: string;
   audioUrl?: string;
@@ -33,9 +34,23 @@ interface VocabEntry {
 }
 
 const DAILY_WORDS = [
-  'Serendipity', 'Ephemeral', 'Ubiquitous', 'Pragmatic', 'Magnanimous',
-  'Esoteric', 'Cacophony', 'Ennui', 'Languid', 'Fastidious', 'Alacrity',
-  'Benevolent', 'Gregarious', 'Iconoclast', 'Docile', 'Disparate', 'Chicanery',
+  'Serendipity',
+  'Ephemeral',
+  'Ubiquitous',
+  'Pragmatic',
+  'Magnanimous',
+  'Esoteric',
+  'Cacophony',
+  'Ennui',
+  'Languid',
+  'Fastidious',
+  'Alacrity',
+  'Benevolent',
+  'Gregarious',
+  'Iconoclast',
+  'Docile',
+  'Disparate',
+  'Chicanery',
 ];
 
 const QUOTES = [
@@ -46,15 +61,78 @@ const QUOTES = [
   { text: "Don't let what you cannot do interfere with what you can do.", author: 'John Wooden' },
 ];
 
-const CORE_SAT_WORDS: Array<{ word: string; phonetic: string; type: string; vietnamese: string; synonyms: string[]; example: string }> = [
-  { word: 'abundant', phonetic: '/əˈbʌndənt/', type: 'adj.', vietnamese: 'dồi dào, phong phú', synonyms: ['plentiful', 'ample', 'copious'], example: 'Evidence is abundant in the earlier records.' },
-  { word: 'ambiguous', phonetic: '/æmˈbɪɡjuəs/', type: 'adj.', vietnamese: 'mơ hồ, có nhiều cách hiểu', synonyms: ['unclear', 'vague', 'equivocal'], example: 'The ambiguous wording led to two interpretations.' },
-  { word: 'mitigate', phonetic: '/ˈmɪtɪɡeɪt/', type: 'v.', vietnamese: 'giảm nhẹ, làm dịu bớt', synonyms: ['alleviate', 'ease', 'lessen'], example: 'Trees help mitigate the effects of extreme heat.' },
-  { word: 'corroborate', phonetic: '/kəˈrɒbəreɪt/', type: 'v.', vietnamese: 'củng cố bằng chứng, xác nhận', synonyms: ['confirm', 'substantiate', 'verify'], example: 'Two witnesses corroborate the account.' },
-  { word: 'inherent', phonetic: '/ɪnˈhɪərənt/', type: 'adj.', vietnamese: 'vốn có, cố hữu', synonyms: ['intrinsic', 'innate', 'built-in'], example: 'The method has an inherent limitation.' },
-  { word: 'scrutinize', phonetic: '/ˈskruːtɪnaɪz/', type: 'v.', vietnamese: 'xem xét kỹ lưỡng', synonyms: ['inspect', 'examine', 'analyze'], example: 'Readers should scrutinize the primary sources.' },
-  { word: 'plausible', phonetic: '/ˈplɔːzəbəl/', type: 'adj.', vietnamese: 'có vẻ hợp lý, đáng tin', synonyms: ['credible', 'convincing', 'believable'], example: 'The study offers a plausible explanation.' },
-  { word: 'elusive', phonetic: '/ɪˈluːsɪv/', type: 'adj.', vietnamese: 'khó nắm bắt, hay lảng tránh', synonyms: ['evasive', 'intangible', 'subtle'], example: 'A definitive answer remains elusive.' },
+const CORE_SAT_WORDS: Array<{
+  word: string;
+  phonetic: string;
+  type: string;
+  vietnamese: string;
+  synonyms: string[];
+  example: string;
+}> = [
+  {
+    word: 'abundant',
+    phonetic: '/əˈbʌndənt/',
+    type: 'adj.',
+    vietnamese: 'dồi dào, phong phú',
+    synonyms: ['plentiful', 'ample', 'copious'],
+    example: 'Evidence is abundant in the earlier records.',
+  },
+  {
+    word: 'ambiguous',
+    phonetic: '/æmˈbɪɡjuəs/',
+    type: 'adj.',
+    vietnamese: 'mơ hồ, có nhiều cách hiểu',
+    synonyms: ['unclear', 'vague', 'equivocal'],
+    example: 'The ambiguous wording led to two interpretations.',
+  },
+  {
+    word: 'mitigate',
+    phonetic: '/ˈmɪtɪɡeɪt/',
+    type: 'v.',
+    vietnamese: 'giảm nhẹ, làm dịu bớt',
+    synonyms: ['alleviate', 'ease', 'lessen'],
+    example: 'Trees help mitigate the effects of extreme heat.',
+  },
+  {
+    word: 'corroborate',
+    phonetic: '/kəˈrɒbəreɪt/',
+    type: 'v.',
+    vietnamese: 'củng cố bằng chứng, xác nhận',
+    synonyms: ['confirm', 'substantiate', 'verify'],
+    example: 'Two witnesses corroborate the account.',
+  },
+  {
+    word: 'inherent',
+    phonetic: '/ɪnˈhɪərənt/',
+    type: 'adj.',
+    vietnamese: 'vốn có, cố hữu',
+    synonyms: ['intrinsic', 'innate', 'built-in'],
+    example: 'The method has an inherent limitation.',
+  },
+  {
+    word: 'scrutinize',
+    phonetic: '/ˈskruːtɪnaɪz/',
+    type: 'v.',
+    vietnamese: 'xem xét kỹ lưỡng',
+    synonyms: ['inspect', 'examine', 'analyze'],
+    example: 'Readers should scrutinize the primary sources.',
+  },
+  {
+    word: 'plausible',
+    phonetic: '/ˈplɔːzəbəl/',
+    type: 'adj.',
+    vietnamese: 'có vẻ hợp lý, đáng tin',
+    synonyms: ['credible', 'convincing', 'believable'],
+    example: 'The study offers a plausible explanation.',
+  },
+  {
+    word: 'elusive',
+    phonetic: '/ɪˈluːsɪv/',
+    type: 'adj.',
+    vietnamese: 'khó nắm bắt, hay lảng tránh',
+    synonyms: ['evasive', 'intangible', 'subtle'],
+    example: 'A definitive answer remains elusive.',
+  },
 ];
 
 const DAILY_GOAL = 5;
@@ -133,10 +211,20 @@ export default function Vocab({ user }: { user: string }) {
   const [wordsToday, setWordsToday] = useState(0);
   const [dailyWord, setDailyWord] = useState(DAILY_WORDS[0]);
   const [dailyQuote, setDailyQuote] = useState(QUOTES[0]);
-  const [weeklyActivity, setWeeklyActivity] = useState<boolean[]>([false, false, false, false, false, false, false]);
+  const [weeklyActivity, setWeeklyActivity] = useState<boolean[]>([
+    false,
+    false,
+    false,
+    false,
+    false,
+    false,
+    false,
+  ]);
   const [xp, setXP] = useState(0);
   const [level, setLevel] = useState(1);
-  const [notification, setNotification] = useState<{ message: string; type: 'success' | 'info' } | null>(null);
+  const [notification, setNotification] = useState<{ message: string; type: 'success' | 'info' } | null>(
+    null,
+  );
   const [showDailyBonus, setShowDailyBonus] = useState(false);
   const [showLevelUp, setShowLevelUp] = useState(false);
 
@@ -286,10 +374,99 @@ export default function Vocab({ user }: { user: string }) {
     }
   }
 
+  const [syncText, syncMessage] = useState('Đang đồng bộ…');
+  const chain = useRef(Promise.resolve());
+  const syncRef = useRef<(entry?: VocabEntry, remove?: boolean) => void>(() => {});
+  useEffect(() => {
+    let live = true;
+    const endpoint = '/api/vocabulary/history',
+      key = storagePrefix + 'history',
+      flag = key + '_migrated',
+      pending = key + '_pending';
+    function queue(entry?: VocabEntry, remove = false) {
+      if (entry) {
+        try {
+          const jobs = JSON.parse(localStorage.getItem(pending) || '[]');
+          jobs.push({ entry, remove });
+          localStorage.setItem(pending, JSON.stringify(jobs));
+        } catch {
+          syncMessage('Bộ nhớ trình duyệt không sẵn sàng');
+          return;
+        }
+      }
+      chain.current = chain.current.then(async () => {
+        if (!live) return;
+        try {
+          const cache = JSON.parse(localStorage.getItem(key) || '[]') as VocabEntry[];
+          const jobs = JSON.parse(localStorage.getItem(pending) || '[]') as {
+            entry: VocabEntry;
+            remove: boolean;
+          }[];
+
+          async function request(url: string, init?: RequestInit) {
+            const r = await fetch(url, init);
+            if (!r.ok) throw Error();
+            return r;
+          }
+          if (!localStorage.getItem(flag)) {
+            if (cache.length)
+              await request(endpoint, {
+                method: 'POST',
+                body: JSON.stringify({ entries: cache.slice(0, 60).reverse(), migrate: true }),
+              });
+            localStorage.setItem(flag, '1');
+          }
+          while (jobs.length) {
+            const job = jobs[0];
+            if (job.remove)
+              await request(endpoint + '?word=' + encodeURIComponent(job.entry.word), { method: 'DELETE' });
+            else await request(endpoint, { method: 'POST', body: JSON.stringify(job.entry) });
+            jobs.shift();
+            const latest = JSON.parse(localStorage.getItem(pending) || '[]');
+            latest.shift();
+            localStorage.setItem(pending, JSON.stringify(latest));
+          }
+          const remote = await (await request(endpoint)).json();
+          if (!live || JSON.parse(localStorage.getItem(pending) || '[]').length) return;
+          if (remote.length || cache.length || entry || localStorage.getItem(key)) {
+            localStorage.setItem(key, JSON.stringify(remote));
+            setHistory(remote);
+          }
+          syncMessage('Đã đồng bộ');
+        } catch {
+          if (live) syncMessage('Đang dùng bản lưu trên máy · Thử lại');
+        }
+      });
+    }
+    syncRef.current = queue;
+    queue();
+    const refresh = () => queue();
+    window.addEventListener('online', refresh);
+    window.addEventListener('focus', refresh);
+    return () => {
+      live = false;
+      window.removeEventListener('online', refresh);
+      window.removeEventListener('focus', refresh);
+    };
+  }, [storagePrefix]);
+  function changeWord(item: VocabEntry, remove = false) {
+    const entry = { ...item, mastered: !item.mastered };
+    const next = remove
+      ? history.filter((i) => i.word !== item.word)
+      : history.map((i) => (i.word === item.word ? entry : i));
+    setHistory(next);
+    localStorage.setItem(storagePrefix + 'history', JSON.stringify(next));
+    syncRef.current(entry, remove);
+  }
   function saveHistoryEntry(entry: VocabEntry) {
+    entry = {
+      ...entry,
+      mastered: history.find((h) => h.word.toLowerCase() === entry.word.toLowerCase())?.mastered,
+    };
+    syncRef.current(entry);
     setHistory((prev) => {
       const filtered = prev.filter((item) => item.word.toLowerCase() !== entry.word.toLowerCase());
-      const next = [entry, ...filtered].slice(0, 60);
+      const next = [entry, ...filtered];
       localStorage.setItem(storagePrefix + 'history', JSON.stringify(next));
       return next;
     });
@@ -305,7 +482,11 @@ export default function Vocab({ user }: { user: string }) {
     addXP(XP_REWARDS.SEARCH);
   }
 
-  async function lookupWithPersonalGemini(word: string, key: string, audioUrl?: string): Promise<VocabEntry | null> {
+  async function lookupWithPersonalGemini(
+    word: string,
+    key: string,
+    audioUrl?: string,
+  ): Promise<VocabEntry | null> {
     const prompt = `Bạn là chuyên gia luyện thi SAT (SAT Thủ Khoa). Từ cần giải thích: "${word}".
 Trả về JSON thuần (không markdown):
 {
@@ -331,7 +512,10 @@ Trả về JSON thuần (không markdown):
       if (!res.ok) return null;
       const data = await res.json();
       let text = data?.candidates?.[0]?.content?.parts?.[0]?.text || '';
-      text = text.replace(/```json/gi, '').replace(/```/g, '').trim();
+      text = text
+        .replace(/```json/gi, '')
+        .replace(/```/g, '')
+        .trim();
       const parsed = JSON.parse(text);
       return {
         word: parsed.word || word,
@@ -355,7 +539,10 @@ Trả về JSON thuần (không markdown):
 
   async function handleSearch(e?: React.FormEvent, overrideWord?: string) {
     if (e) e.preventDefault();
-    const term = (overrideWord || inputWord).replace(/[(\[].*?[)\]]/g, '').trim().toLowerCase();
+    const term = (overrideWord || inputWord)
+      .replace(/[(\[].*?[)\]]/g, '')
+      .trim()
+      .toLowerCase();
     if (!term) return;
     if (overrideWord) setInputWord(term);
 
@@ -468,7 +655,14 @@ Trả về JSON thuần (không markdown):
         options: opts.sort(() => Math.random() - 0.5),
       });
     }
-    setSpeedData({ questions: qs, currentIndex: 0, score: 0, timeLeft: 30, isActive: true, isFinished: false });
+    setSpeedData({
+      questions: qs,
+      currentIndex: 0,
+      score: 0,
+      timeLeft: 30,
+      isActive: true,
+      isFinished: false,
+    });
     setSpeedReviewMode(true);
   }
 
@@ -491,7 +685,10 @@ Trả về JSON thuần (không markdown):
     if (!history.length) return;
     const headers = ['STT', 'Từ', 'Phiên âm', 'Loại từ', 'Nghĩa', 'Đồng nghĩa', 'Ví dụ'];
     const rows = history.map((item, idx) => {
-      const clean = (t?: string) => `"${String(t || '').replace(/[\r\n]+/g, ' ').replace(/"/g, '""')}"`;
+      const clean = (t?: string) =>
+        `"${String(t || '')
+          .replace(/[\r\n]+/g, ' ')
+          .replace(/"/g, '""')}"`;
       return [
         idx + 1,
         clean(item.word),
@@ -571,7 +768,10 @@ Trả về JSON thuần (không markdown):
         {/* Left Sidebar */}
         <div className="lg:col-span-4 space-y-5">
           {/* Search Box */}
-          <form onSubmit={(e) => handleSearch(e)} className="bg-white p-5 rounded-2xl border border-slate-200 shadow-sm space-y-3">
+          <form
+            onSubmit={(e) => handleSearch(e)}
+            className="bg-white p-5 rounded-2xl border border-slate-200 shadow-sm space-y-3"
+          >
             <div className="flex items-center justify-between">
               <h2 className="font-black text-sm uppercase text-[#004488]">Tra từ &amp; Phát âm</h2>
               <span className="text-[11px] font-bold px-2 py-0.5 rounded bg-emerald-50 text-emerald-700">
@@ -608,7 +808,9 @@ Trả về JSON thuần (không markdown):
             <div>
               <div className="flex justify-between text-xs font-bold text-slate-500 mb-1">
                 <span>{xp} XP</span>
-                <span>Mục tiêu ngày: {wordsToday}/{DAILY_GOAL} từ</span>
+                <span>
+                  Mục tiêu ngày: {wordsToday}/{DAILY_GOAL} từ
+                </span>
               </div>
               <div className="w-full bg-slate-200 rounded-full h-2.5">
                 <div
@@ -663,15 +865,26 @@ Trả về JSON thuần (không markdown):
                 </button>
               </div>
             </div>
+            <button className="text-sm text-blue-800 mb-2" onClick={() => syncRef.current()}>
+              {syncText}
+            </button>
             <div className="flex flex-wrap gap-1.5 max-h-56 overflow-y-auto">
               {history.map((item) => (
-                <button
-                  key={item.word}
-                  onClick={() => handleSearch(undefined, item.word)}
-                  className="px-2.5 py-1 rounded-full bg-slate-100 hover:bg-[#004488] hover:text-white text-slate-700 text-xs font-semibold transition cursor-pointer"
-                >
-                  {item.word}
-                </button>
+                <div key={item.word} className="flex items-center rounded-xl bg-slate-100 text-sm">
+                  <button className="px-2 py-2 font-bold" onClick={() => setResult(item)}>
+                    {item.word}
+                  </button>
+                  <button className="px-1 text-blue-800" onClick={() => changeWord(item)}>
+                    {item.mastered ? '✓ Đã thuộc' : 'Đánh dấu'}
+                  </button>
+                  <button
+                    className="px-2"
+                    aria-label={'Xóa ' + item.word}
+                    onClick={() => changeWord(item, true)}
+                  >
+                    ×
+                  </button>
+                </div>
               ))}
             </div>
           </div>
@@ -682,7 +895,10 @@ Trả về JSON thuần (không markdown):
           {!result && !loading && (
             <div className="bg-white rounded-2xl border border-slate-200 p-8 text-center space-y-6 shadow-sm">
               <div className="max-w-xl mx-auto">
-                <p className="text-xl italic text-slate-600" style={{ fontFamily: '"Minion Pro", "Crimson Pro", Georgia, serif' }}>
+                <p
+                  className="text-xl italic text-slate-600"
+                  style={{ fontFamily: '"Minion Pro", "Crimson Pro", Georgia, serif' }}
+                >
                   “{dailyQuote.text}”
                 </p>
                 <p className="text-xs font-black text-[#004488] uppercase tracking-widest mt-2">
@@ -764,14 +980,22 @@ Trả về JSON thuần (không markdown):
               {/* Blurb & Origin */}
               <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
                 <div className="bg-white rounded-xl border-l-4 border-amber-400 border border-slate-200 p-5">
-                  <div className="text-xs font-black uppercase text-[#004488] mb-2">Định nghĩa &amp; Sắc thái</div>
-                  <p className="text-slate-700 leading-relaxed" style={{ fontFamily: '"Minion Pro", "Crimson Pro", Georgia, serif', fontSize: '1.08rem' }}>
+                  <div className="text-xs font-black uppercase text-[#004488] mb-2">
+                    Định nghĩa &amp; Sắc thái
+                  </div>
+                  <p
+                    className="text-slate-700 leading-relaxed"
+                    style={{ fontFamily: '"Minion Pro", "Crimson Pro", Georgia, serif', fontSize: '1.08rem' }}
+                  >
                     {result.blurb || result.vietnamese}
                   </p>
                 </div>
                 <div className="bg-white rounded-xl border-l-4 border-slate-400 border border-slate-200 p-5">
                   <div className="text-xs font-black uppercase text-[#004488] mb-2">Gốc từ (Origin)</div>
-                  <p className="text-slate-700 italic leading-relaxed" style={{ fontFamily: '"Minion Pro", "Crimson Pro", Georgia, serif', fontSize: '1.05rem' }}>
+                  <p
+                    className="text-slate-700 italic leading-relaxed"
+                    style={{ fontFamily: '"Minion Pro", "Crimson Pro", Georgia, serif', fontSize: '1.05rem' }}
+                  >
                     {result.origin || 'Đang cập nhật...'}
                   </p>
                 </div>
@@ -781,7 +1005,9 @@ Trả về JSON thuần (không markdown):
               {(result.synonyms.length > 0 || result.antonyms.length > 0) && (
                 <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
                   <div className="bg-white rounded-xl border border-slate-200 p-4">
-                    <div className="text-xs font-black uppercase text-emerald-700 mb-2">Từ đồng nghĩa (Synonyms)</div>
+                    <div className="text-xs font-black uppercase text-emerald-700 mb-2">
+                      Từ đồng nghĩa (Synonyms)
+                    </div>
                     <div className="flex flex-wrap gap-1.5">
                       {result.synonyms.map((s) => (
                         <button
@@ -795,7 +1021,9 @@ Trả về JSON thuần (không markdown):
                     </div>
                   </div>
                   <div className="bg-white rounded-xl border border-slate-200 p-4">
-                    <div className="text-xs font-black uppercase text-red-700 mb-2">Từ trái nghĩa (Antonyms)</div>
+                    <div className="text-xs font-black uppercase text-red-700 mb-2">
+                      Từ trái nghĩa (Antonyms)
+                    </div>
                     <div className="flex flex-wrap gap-1.5">
                       {result.antonyms.length > 0 ? (
                         result.antonyms.map((a) => (
@@ -824,7 +1052,10 @@ Trả về JSON thuần (không markdown):
                       <div className="text-[11px] font-bold uppercase text-amber-700">{ex.type}</div>
                       <p
                         className="text-slate-800 italic"
-                        style={{ fontFamily: '"Minion Pro", "Crimson Pro", Georgia, serif', fontSize: '1.1rem' }}
+                        style={{
+                          fontFamily: '"Minion Pro", "Crimson Pro", Georgia, serif',
+                          fontSize: '1.1rem',
+                        }}
                       >
                         “{ex.text}”
                       </p>
@@ -848,7 +1079,8 @@ Trả về JSON thuần (không markdown):
                   {quizMode && result.quizzes[currentQuizIndex] && (
                     <div className="space-y-4">
                       <div className="text-xs text-slate-400 font-bold">
-                        Cấp độ: {result.quizzes[currentQuizIndex].level} · Câu {currentQuizIndex + 1}/{result.quizzes.length}
+                        Cấp độ: {result.quizzes[currentQuizIndex].level} · Câu {currentQuizIndex + 1}/
+                        {result.quizzes.length}
                       </div>
                       <p className="text-base bg-white/5 p-4 rounded-xl border-l-4 border-[#FFD700]">
                         {result.quizzes[currentQuizIndex].question}
@@ -878,7 +1110,9 @@ Trả về JSON thuần (không markdown):
                       {quizStatus[currentQuizIndex] && (
                         <div className="p-3.5 rounded-xl bg-white/10 text-sm text-slate-100 space-y-2">
                           <div className="font-bold text-[#FFD700]">
-                            {quizStatus[currentQuizIndex] === 'correct' ? '✓ Chính xác!' : 'Gợi ý & Giải thích:'}
+                            {quizStatus[currentQuizIndex] === 'correct'
+                              ? '✓ Chính xác!'
+                              : 'Gợi ý & Giải thích:'}
                           </div>
                           <p>{result.quizzes[currentQuizIndex].explanation}</p>
                           {currentQuizIndex + 1 < result.quizzes.length && (
@@ -902,7 +1136,10 @@ Trả về JSON thuần (không markdown):
 
       {/* Personal Gemini Key Modal (BYOK) */}
       {showKeyModal && (
-        <div className="fixed inset-0 z-50 bg-slate-900/70 flex items-center justify-center p-4" onClick={() => setShowKeyModal(false)}>
+        <div
+          className="fixed inset-0 z-50 bg-slate-900/70 flex items-center justify-center p-4"
+          onClick={() => setShowKeyModal(false)}
+        >
           <form
             onSubmit={savePersonalKey}
             onClick={(e) => e.stopPropagation()}
@@ -910,7 +1147,8 @@ Trả về JSON thuần (không markdown):
           >
             <h3 className="text-lg font-black text-[#003366]">Gemini API Key cá nhân (Tùy chọn)</h3>
             <p className="text-xs text-slate-600 leading-relaxed">
-              Mặc định hệ thống dùng nguồn từ điển &amp; phát âm <b>100% miễn phí</b> (không cần AI). Nếu muốn phân tích sâu hơn (Blurb, gốc từ Oxford, Quiz 3 cấp độ AI), bạn có thể lấy key miễn phí tại{' '}
+              Mặc định hệ thống dùng nguồn từ điển &amp; phát âm <b>100% miễn phí</b> (không cần AI). Nếu muốn
+              phân tích sâu hơn (Blurb, gốc từ Oxford, Quiz 3 cấp độ AI), bạn có thể lấy key miễn phí tại{' '}
               <a
                 href="https://aistudio.google.com/apikey"
                 target="_blank"
@@ -972,7 +1210,10 @@ Trả về JSON thuần (không markdown):
 
       {/* Level Up Modal */}
       {showLevelUp && (
-        <div className="fixed inset-0 z-50 bg-slate-900/70 flex items-center justify-center p-4" onClick={() => setShowLevelUp(false)}>
+        <div
+          className="fixed inset-0 z-50 bg-slate-900/70 flex items-center justify-center p-4"
+          onClick={() => setShowLevelUp(false)}
+        >
           <div className="bg-white rounded-2xl p-6 max-w-sm w-full text-center space-y-4 shadow-2xl">
             <div className="text-4xl">👑</div>
             <h3 className="text-2xl font-black text-[#003366]">Thăng cấp Level {level}!</h3>
@@ -995,7 +1236,10 @@ Trả về JSON thuần (không markdown):
               <span className="font-bold text-sm text-[#003366]">
                 Flashcard ({currentCardIndex + 1}/{history.length})
               </span>
-              <button onClick={() => setShowFlashcards(false)} className="text-xs font-bold text-slate-500 cursor-pointer">
+              <button
+                onClick={() => setShowFlashcards(false)}
+                className="text-xs font-bold text-slate-500 cursor-pointer"
+              >
                 Đóng ✕
               </button>
             </div>
@@ -1028,14 +1272,18 @@ Trả về JSON thuần (không markdown):
                 </div>
               ) : (
                 <div className="space-y-3">
-                  <div className="text-2xl font-black text-[#004488]">{history[currentCardIndex].vietnamese}</div>
+                  <div className="text-2xl font-black text-[#004488]">
+                    {history[currentCardIndex].vietnamese}
+                  </div>
                   {history[currentCardIndex].synonyms.length > 0 && (
                     <div className="text-xs text-emerald-700 font-semibold">
                       Đồng nghĩa: {history[currentCardIndex].synonyms.slice(0, 5).join(', ')}
                     </div>
                   )}
                   {history[currentCardIndex].examples?.[0]?.text && (
-                    <p className="text-sm italic text-slate-600">“{history[currentCardIndex].examples[0].text}”</p>
+                    <p className="text-sm italic text-slate-600">
+                      “{history[currentCardIndex].examples[0].text}”
+                    </p>
                   )}
                 </div>
               )}
@@ -1074,7 +1322,10 @@ Trả về JSON thuần (không markdown):
               <span className="font-bold text-sm">⏱ Thử thách tốc độ 30s</span>
               <div className="flex items-center gap-3">
                 <span className="font-mono font-black text-lg text-[#FFD700]">{speedData.timeLeft}s</span>
-                <button onClick={() => setSpeedReviewMode(false)} className="text-xs font-bold cursor-pointer">
+                <button
+                  onClick={() => setSpeedReviewMode(false)}
+                  className="text-xs font-bold cursor-pointer"
+                >
                   ✕
                 </button>
               </div>
@@ -1108,7 +1359,11 @@ Trả về JSON thuần (không markdown):
                   <div className="text-5xl">🏆</div>
                   <h3 className="text-2xl font-black text-[#003366]">Hoàn thành!</h3>
                   <p className="text-base text-slate-600">
-                    Đúng <b className="text-emerald-600">{speedData.score}/{speedData.questions.length}</b> câu
+                    Đúng{' '}
+                    <b className="text-emerald-600">
+                      {speedData.score}/{speedData.questions.length}
+                    </b>{' '}
+                    câu
                   </p>
                   <button
                     onClick={() => {

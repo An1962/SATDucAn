@@ -1,10 +1,10 @@
 import { courseAccess } from '@/lib/access';
 import { NextResponse } from 'next/server';
 import { prisma } from '@/lib/db';
-import { requireAuth } from '@/lib/auth';
+import { requireRole } from '@/lib/auth';
 
 export async function GET() {
-  const auth = await requireAuth();
+  const auth = await requireRole(['student']);
   if (auth.error) return auth.error;
 
   const [courses, attempts] = await Promise.all([
@@ -38,6 +38,9 @@ export async function GET() {
   ]);
 
   return NextResponse.json({
+    completed: (
+      await prisma.lessonProgress.findMany({ where: { userId: auth.user.id }, select: { lessonId: true } })
+    ).map((l) => l.lessonId),
     courses,
     attempts: attempts.map((a) => ({
       id: a.id,

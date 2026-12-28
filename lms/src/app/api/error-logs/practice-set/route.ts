@@ -57,6 +57,7 @@ export async function POST(req: NextRequest) {
               timeLimitMin,
               questions: {
                 create: logs.map((l, idx) => ({
+                  reviewLogId: l.id,
                   orderIndex: idx,
                   externalId: l.question.externalId,
                   type: l.question.type,

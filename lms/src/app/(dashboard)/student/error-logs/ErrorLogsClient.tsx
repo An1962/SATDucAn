@@ -201,9 +201,24 @@ export function ErrorLogsClient() {
     setRevealedIds((prev) => ({ ...prev, [item.id]: true }));
   }
 
-  async function handleCreatePracticeSet() {
-    if (!filteredLogs.length || creating) return;
-    if (new Set(filteredLogs.map((l) => l.question.module?.section)).size > 1) {
+  async function handleCreatePracticeSet(dueOnly = false) {
+    const due = logs
+      .filter(
+        (l) =>
+          !l.resolved &&
+          Date.parse(l.dueAt) <= Date.now() &&
+          (sectionFilter === 'all' || l.question.module?.section === sectionFilter),
+      )
+      .sort((a, b) => Date.parse(a.dueAt) - Date.parse(b.dueAt));
+    const batch = dueOnly
+      ? due.filter((l) => l.question.module?.section === due[0]?.question.module?.section).slice(0, 30)
+      : filteredLogs;
+    if (!batch.length) {
+      setStatusMsg('Không còn câu đến hạn trong phần thi đã chọn.');
+      return;
+    }
+    if (!batch.length || creating) return;
+    if (new Set(batch.map((l) => l.question.module?.section)).size > 1) {
       setStatusMsg('Chọn một phần thi Math hoặc Reading & Writing trước khi tạo đề ôn.');
       return;
     }
@@ -213,7 +228,7 @@ export function ErrorLogsClient() {
       const res = await fetch('/api/error-logs/practice-set', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ errorLogIds: filteredLogs.map((l) => l.id) }),
+        body: JSON.stringify({ errorLogIds: batch.map((l) => l.id) }),
       });
       const data = await res.json();
       if (res.ok && data.assignmentId) {
@@ -233,7 +248,16 @@ export function ErrorLogsClient() {
 
   return (
     <div className="space-y-6">
-      {/* Header */}
+      <button
+        className="action"
+        disabled={!stats.due || creating}
+        onClick={() => handleCreatePracticeSet(true)}
+      >
+        Luyện lại các câu đến hạn hôm nay ({stats.due})
+      </button>
+      {stats.due > 0 && (
+        <p className="text-sm">Mỗi lượt tối đa 30 câu cùng phần thi, ưu tiên câu đến hạn sớm nhất.</p>
+      )}
       <div className="flex flex-wrap items-center justify-between gap-4">
         <div>
           <h1 className="text-2xl font-black text-slate-900">Kho Lỗi Sai &amp; Ôn Tập Thông Minh</h1>
@@ -257,7 +281,7 @@ export function ErrorLogsClient() {
               </button>
               <button
                 disabled={creating}
-                onClick={handleCreatePracticeSet}
+                onClick={() => handleCreatePracticeSet()}
                 className="px-4 py-2 rounded-lg bg-[#003366] hover:bg-[#004488] text-white font-bold text-sm cursor-pointer"
               >
                 {creating

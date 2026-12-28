@@ -2,7 +2,26 @@
 
 import { useEffect, useState } from 'react';
 
+const sources: Record<string, string> = {
+  landing_vi: 'Landing VI',
+  landing_en: 'Landing EN 1-on-1',
+  diagnostic: 'Diagnostic',
+};
+type Row = {
+  id: string;
+  fullName: string;
+  contact: string;
+  schoolOrScore: string;
+  targetDateOrScore: string;
+  timeZone: string;
+  source: string;
+  createdAt: string;
+  status: string;
+  note: string;
+};
 interface LeadUser {
+  leadStatus: string;
+  leadNote: string;
   id: string;
   fullName: string;
   email: string;
@@ -22,6 +41,32 @@ interface LeadUser {
 
 export function AdminLeadsClient() {
   const [leads, setLeads] = useState<LeadUser[]>([]);
+  const [inquiries, setInquiries] = useState<Row[]>([]),
+    [filter, setFilter] = useState('');
+  const visible = [
+    ...inquiries,
+    ...leads.map((l) => {
+      const a = l.attempts[0];
+      return {
+        id: l.id,
+        fullName: l.fullName,
+        contact: [l.email, l.phone].filter(Boolean).join(' · '),
+        source: 'diagnostic',
+        status: l.leadStatus,
+        note: l.leadNote || '',
+        createdAt: l.createdAt,
+        schoolOrScore: a
+          ? a.assignment.title +
+            ' · ' +
+            (a.status === 'in_progress' ? 'Đang làm' : a.rawCorrect + '/' + a.rawTotal + ' đúng')
+          : 'Chưa thi',
+        targetDateOrScore: String(l.targetScore || ''),
+        timeZone: [l.parentPhone, l.parentEmail].filter(Boolean).join(' · '),
+      };
+    }),
+  ]
+    .filter((l) => !filter || l.source === filter)
+    .sort((a, b) => b.createdAt.localeCompare(a.createdAt));
   const [maxDevices, setMaxDevices] = useState(2);
   const [enforceDeviceLimit, setEnforceDeviceLimit] = useState(true);
   const [statusMsg, setStatusMsg] = useState('');
@@ -31,6 +76,7 @@ export function AdminLeadsClient() {
     if (res.ok) {
       const data = await res.json();
       setLeads(data.leads || []);
+      setInquiries(data.inquiries || []);
       if (data.securitySettings) {
         setMaxDevices(data.securitySettings.maxDevices ?? 2);
         setEnforceDeviceLimit(Boolean(data.securitySettings.enforceDeviceLimit));
@@ -62,9 +108,12 @@ export function AdminLeadsClient() {
     <div className="space-y-6">
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div>
-          <h1 className="text-2xl font-black text-slate-900">Khách Tự Đăng Ký (Leads) &amp; Bảo Mật Thiết Bị</h1>
+          <h1 className="text-2xl font-black text-slate-900">
+            Khách Tự Đăng Ký (Leads) &amp; Bảo Mật Thiết Bị
+          </h1>
           <p className="text-sm text-slate-500">
-            Theo dõi học viên tự đăng ký làm bài đầu vào từ <code>/diagnostic</code> và cấu hình chống chia sẻ tài khoản.
+            Theo dõi học viên tự đăng ký làm bài đầu vào từ <code>/diagnostic</code> và cấu hình chống chia sẻ
+            tài khoản.
           </p>
         </div>
         {statusMsg && (
@@ -75,7 +124,10 @@ export function AdminLeadsClient() {
       </div>
 
       {/* Security Config */}
-      <form onSubmit={handleSaveSecurity} className="bg-white p-5 rounded-xl border border-slate-200 shadow-sm flex flex-wrap items-center gap-4">
+      <form
+        onSubmit={handleSaveSecurity}
+        className="bg-white p-5 rounded-xl border border-slate-200 shadow-sm flex flex-wrap items-center gap-4"
+      >
         <label className="flex items-center gap-2 text-sm font-bold text-slate-800 cursor-pointer">
           <input
             type="checkbox"
@@ -103,57 +155,70 @@ export function AdminLeadsClient() {
         </button>
       </form>
 
-      {/* Leads Table */}
-      <div className="bg-white p-5 rounded-xl border border-slate-200 shadow-sm overflow-x-auto">
-        <h2 className="font-bold text-slate-800 mb-3">Danh sách Leads ({leads.length})</h2>
-        {leads.length === 0 ? (
-          <p className="text-xs text-slate-500">Chưa có học viên nào tự đăng ký qua /diagnostic.</p>
-        ) : (
-          <table className="w-full text-xs text-left">
-            <thead>
-              <tr className="border-b border-slate-200 text-slate-500">
-                <th className="py-2 pr-3">Học viên</th>
-                <th className="py-2 pr-3">Liên hệ</th>
-                <th className="py-2 pr-3">Phụ huynh</th>
-                <th className="py-2 pr-3">Mục tiêu</th>
-                <th className="py-2">Kết quả Diagnostic</th>
-              </tr>
-            </thead>
-            <tbody>
-              {leads.map((l) => {
-                const att = l.attempts[0];
-                return (
-                  <tr key={l.id} className="border-b border-slate-100 last:border-0">
-                    <td className="py-2.5 pr-3 font-bold text-slate-900">{l.fullName}</td>
-                    <td className="py-2.5 pr-3">
-                      {l.email}
-                      <div className="text-slate-400">{l.phone || '—'}</div>
-                    </td>
-                    <td className="py-2.5 pr-3">
-                      {l.parentPhone || '—'}
-                      <div className="text-slate-400">{l.parentEmail || ''}</div>
-                    </td>
-                    <td className="py-2.5 pr-3 font-bold text-[#003366]">{l.targetScore || '—'}</td>
-                    <td className="py-2.5">
-                      {att ? (
-                        att.status === 'submitted' ? (
-                          <span className="font-bold text-emerald-700">
-                            {att.rawCorrect}/{att.rawTotal} đúng
-                          </span>
-                        ) : (
-                          <span className="text-amber-600 font-semibold">Đang làm bài</span>
-                        )
-                      ) : (
-                        '—'
-                      )}
-                    </td>
-                  </tr>
-                );
-              })}
-            </tbody>
-          </table>
-        )}
-      </div>
+      <section className="panel space-y-4">
+        <div className="bar">
+          <h2 className="font-bold">Đăng ký tư vấn và thi đầu vào</h2>
+          <select aria-label="Nguồn đăng ký" value={filter} onChange={(e) => setFilter(e.target.value)}>
+            <option value="">Tất cả nguồn</option>
+            {Object.entries(sources).map(([k, v]) => (
+              <option key={k} value={k}>
+                {v}
+              </option>
+            ))}
+          </select>
+        </div>
+        {!visible.length && <p>Chưa có đăng ký.</p>}
+        {visible.map((l) => (
+          <form
+            key={l.source + l.id}
+            className="border-t py-3 grid gap-3 md:grid-cols-3"
+            onSubmit={async (e) => {
+              e.preventDefault();
+              const f = e.currentTarget;
+              const values = Object.fromEntries(new FormData(f));
+              const out = f.querySelector('output')!;
+              out.textContent = 'Đang lưu…';
+              try {
+                const r = await fetch('/api/admin/leads', {
+                  method: 'PATCH',
+                  body: JSON.stringify({ action: 'follow', id: l.id, source: l.source, ...values }),
+                });
+                out.textContent = r.ok ? 'Đã lưu' : 'Không lưu được';
+              } catch {
+                out.textContent = 'Kiểm tra lại kết nối';
+              }
+            }}
+          >
+            <div className="break-words">
+              <strong>{l.fullName}</strong>
+              <p>{l.contact}</p>
+              <small>
+                {sources[l.source]} · {new Date(l.createdAt).toLocaleString('vi-VN')}
+              </small>
+            </div>
+            <div>
+              {l.schoolOrScore}
+              <p>{l.targetDateOrScore && 'Mục tiêu · ' + l.targetDateOrScore}</p>
+              <p>{l.timeZone}</p>
+            </div>
+            <div className="space-y-2">
+              <select aria-label={'Trạng thái ' + l.fullName} name="status" defaultValue={l.status}>
+                <option value="new">Mới</option>
+                <option value="contacted">Đã liên hệ</option>
+                <option value="enrolled">Đã nhập học</option>
+              </select>
+              <textarea
+                className="w-full"
+                name="note"
+                placeholder="Ghi chú tư vấn"
+                defaultValue={l.note}
+                maxLength={1500}
+              />
+              <button className="action">Lưu</button> <output />
+            </div>
+          </form>
+        ))}
+      </section>
     </div>
   );
 }

@@ -77,23 +77,22 @@
     });
 
     var report = document.createElement('button');
-    report.textContent = 'Báo lỗi câu';
+    report.textContent = 'Hỏi bài / Báo lỗi';
     report.style.cssText =
       'position:fixed;right:12px;bottom:84px;z-index:80;padding:5px 10px;border:1px solid #cbd5e1;background:white;color:#0f172a;font-family:Inter,sans-serif;font-size:12px;font-weight:600;border-radius:8px;box-shadow:0 2px 6px rgba(15,23,42,.08)';
     report.onclick = async function () {
       var q = questions[currentQIndex];
       if (!q) return;
-      var description = prompt('Mô tả lỗi câu ' + (currentQIndex + 1));
-      if (!description || !description.trim()) return;
-      try {
-        var r = await fetch('/api/issues', {
-          method: 'POST',
-          body: JSON.stringify({ attemptId: bridgeState.attemptId, questionId: q.id, description }),
-        });
-        alert(r.ok ? 'Đã gửi. Bạn sẽ nhận giải đáp tại trang Bài tập.' : 'Không gửi được báo cáo.');
-      } catch {
-        alert('Vui lòng kiểm tra kết nối.');
-      }
+      var dialog=document.createElement('dialog');
+      dialog.style.cssText='margin:auto;width:min(92vw,440px);padding:22px;border-radius:18px;color:#073660;box-shadow:0 10px 80px #001b4270;background:white;border:1px solid #dce6ef;font:15px/1.6 system-ui';
+      dialog.innerHTML='<form style="display:grid;gap:12px"><b style="font-size:19px">Câu '+(currentQIndex+1)+'</b><label><input type="radio" name="category" value="ask_teacher" checked> Hỏi thầy/TA chữa câu này</label><label><input type="radio" name="category" value="report_error"> Báo lỗi đề/đáp án</label><textarea name="description" maxlength="1500" required rows="4" placeholder="Bạn cần giải thích ở bước nào?" style="border:1px solid #a7bcd1;border-radius:10px;padding:10px"></textarea><output role="status">Đồng hồ vẫn chạy khi bạn gửi câu hỏi.</output><div style="display:flex;justify-content:end;gap:20px"><button type="button">Đóng</button><button type="submit" style="background:#003366;color:white;padding:9px 22px;border-radius:9px">Gửi</button></div></form>';
+      document.body.appendChild(dialog);dialog.onclose=function(){dialog.remove()};dialog.querySelector('button').onclick=function(){dialog.close()};
+      var form=dialog.querySelector('form'),send=form.querySelector('[type=submit]'),note=form.querySelector('output');
+      var attempt=bridgeState.attemptId;
+      form.onsubmit=async function(e){e.preventDefault();var data=new FormData(form);if(!data.get('description').trim()){note.textContent='Hãy nhập nội dung.';return}
+      send.disabled=true;note.textContent='Đang gửi…';
+      try{var r=await fetch('/api/issues',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({attemptId:attempt,questionId:q.id,description:data.get('description'),category:data.get('category')})});if(!r.ok)throw Error();note.textContent='Đã gửi. Xem trả lời tại chuông thông báo.';send.hidden=true;setTimeout(function(){dialog.close()},1600)}catch{note.textContent='Chưa gửi được. Vui lòng thử lại.';send.disabled=false}};
+      dialog.showModal();
     };
     document.body.appendChild(report);
   });

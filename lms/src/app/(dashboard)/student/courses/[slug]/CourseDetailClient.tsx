@@ -1,5 +1,6 @@
 'use client';
 
+import { completion, media } from '@/lib/progress';
 import { SubmitTask } from '@/components/Homework';
 import Link from 'next/link';
 import { useEffect, useMemo, useState } from 'react';
@@ -90,6 +91,20 @@ interface AttemptSummary {
 
 export function CourseDetailClient({ slug, watermarkText }: { slug: string; watermarkText: string }) {
   const [course, setCourse] = useState<CourseDetail | null>(null);
+  const [marked, mark] = useState<Set<string>>(new Set()),
+    [saving, wait] = useState(false);
+  async function complete(id: string) {
+    wait(true);
+    try {
+      const r = await fetch('/api/student/lessons/' + id + '/progress', { method: 'POST' });
+      if (!r.ok) throw Error();
+      mark((prev) => new Set([...prev, id]));
+    } catch {
+      alert('Không thể ghi nhận hoàn thành. Kiểm tra lịch mở bài hoặc thử lại.');
+    } finally {
+      wait(false);
+    }
+  }
   const [attempts, setAttempts] = useState<AttemptSummary[]>([]);
   const [activeTab, setActiveTab] = useState<string>('all');
   const [searchQuery, setSearchQuery] = useState('');
@@ -111,6 +126,7 @@ export function CourseDetailClient({ slug, watermarkText }: { slug: string; wate
         const found = (data.courses || []).find((c: CourseDetail) => c.slug === slug);
         if (!found) setNotice('Khóa học không có sẵn hoặc bạn chưa ghi danh.');
         setCourse(found || null);
+        mark(new Set<string>(data.completed || []));
         const lessons: Lesson[] = found?.sections.flatMap((s: Section) => s.lessons) ?? [];
         const ids = new Set(lessons.map((l) => l.assignmentId).filter(Boolean));
         setAttempts((data.attempts || []).filter((a: AttemptSummary) => ids.has(a.assignmentId)));
@@ -162,19 +178,19 @@ export function CourseDetailClient({ slug, watermarkText }: { slug: string; wate
   }, [course, activeTab, searchQuery]);
 
   const progressStats = useMemo(() => {
-    const totalLessons = allLessons.filter((l) => l.assignmentId).length;
-    const completedLessons = allLessons.filter(
-      (l) => l.assignmentId && completedAssignmentIds.has(l.assignmentId),
-    ).length;
+    const {
+      done: completedLessons,
+      total: totalLessons,
+      pct,
+    } = completion(allLessons, marked, completedAssignmentIds);
     const testsDone = attempts.filter(
       (a) => a.taskType === 'webtest' && (a.status === 'submitted' || a.status === 'graded'),
     ).length;
     const hwDone = attempts.filter(
       (a) => a.taskType === 'manual_task' && (a.status === 'submitted' || a.status === 'graded'),
     ).length;
-    const pct = totalLessons > 0 ? Math.round((completedLessons / totalLessons) * 100) : 0;
     return { totalLessons, completedLessons, testsDone, hwDone, pct };
-  }, [allLessons, completedAssignmentIds, attempts]);
+  }, [allLessons, completedAssignmentIds, attempts, marked]);
 
   const activeIdx = activeLesson ? allLessons.findIndex((l) => l.id === activeLesson.id) : -1;
   const prevLesson = activeIdx > 0 ? allLessons[activeIdx - 1] : null;
@@ -248,7 +264,7 @@ export function CourseDetailClient({ slug, watermarkText }: { slug: string; wate
                 </button>
                 <div className="mt-2">
                   <div className="flex items-center justify-between text-[11px] font-bold text-slate-600 mb-1">
-                    <span>Bài đã nộp</span>
+                    <span>Tiến độ khóa học</span>
                     <span>{progressStats.pct}%</span>
                   </div>
                   <div className="w-full h-2 rounded-full bg-slate-200 overflow-hidden">
@@ -307,7 +323,9 @@ export function CourseDetailClient({ slug, watermarkText }: { slug: string; wate
                         <div className="p-2 space-y-1 bg-white">
                           {sec.lessons.map((l) => {
                             const done = Boolean(
-                              l.assignmentId && completedAssignmentIds.has(l.assignmentId),
+                              media(l)
+                                ? marked.has(l.id)
+                                : l.assignmentId && completedAssignmentIds.has(l.assignmentId),
                             );
                             const isSelected = activeLesson?.id === l.id;
                             return (
@@ -407,7 +425,7 @@ export function CourseDetailClient({ slug, watermarkText }: { slug: string; wate
                   <div className="text-2xl font-black text-emerald-600 mt-1">{progressStats.hwDone}</div>
                 </div>
                 <div className="bg-white p-4 rounded-xl border border-slate-200 shadow-sm">
-                  <div className="text-xs font-bold text-slate-500">Bài đã nộp</div>
+                  <div className="text-xs font-bold text-slate-500">Tiến độ khóa học</div>
                   <div className="text-2xl font-black text-amber-600 mt-1">{progressStats.pct}%</div>
                 </div>
               </div>
@@ -519,6 +537,19 @@ export function CourseDetailClient({ slug, watermarkText }: { slug: string; wate
                     </>
                   )}
                 </div>
+              )}
+              {media(activeLesson) && source && (
+                <button
+                  className={marked.has(activeLesson.id) ? 'quiet' : 'action'}
+                  disabled={saving || marked.has(activeLesson.id)}
+                  onClick={() => complete(activeLesson.id)}
+                >
+                  {marked.has(activeLesson.id)
+                    ? '✓ Đã hoàn thành'
+                    : saving
+                      ? 'Đang lưu…'
+                      : 'Đánh dấu đã hoàn thành'}
+                </button>
               )}
               {activeLesson.lessonType === 'webtest_exam' && (
                 <div className="space-y-3">

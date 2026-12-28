@@ -1,4 +1,5 @@
 'use client';
+import { completion } from '@/lib/progress';
 
 import { MathContent } from '@/components/MathContent';
 import Link from 'next/link';
@@ -123,6 +124,21 @@ export function CourseAdminDetailClient({ courseId }: { courseId: string }) {
 
   // Tab 3 Results & Tab 4 Progress states
   const [selectedAssignId, setSelectedAssignId] = useState('');
+  const [marked, mark] = useState<{ userId: string; lessonId: string }[]>([]),
+    [learners, people] = useState<CourseDetail['enrollments']>([]);
+  function measure(id: string) {
+    return completion(
+      course?.sections
+        .filter((s) => s.status === 'active')
+        .flatMap((s) => s.lessons.filter((l) => l.status === 'active')) ?? [],
+      new Set(marked.filter((m) => m.userId === id).map((m) => m.lessonId)),
+      new Set(
+        attempts
+          .filter((a) => a.student.id === id && ['submitted', 'graded'].includes(a.status))
+          .map((a) => a.assignmentId),
+      ),
+    );
+  }
   const [progressQuery, setProgressQuery] = useState('');
 
   // Inline exam creation / upload inside lesson editor (Yêu cầu 1)
@@ -150,6 +166,8 @@ export function CourseAdminDetailClient({ courseId }: { courseId: string }) {
     setAllInstructors(data.allInstructors || []);
     setAllExams(data.allExams || []);
     setAttempts(data.attempts || []);
+    mark(data.progress || []);
+    people(data.learners.map((user: CourseDetail['enrollments'][number]['user']) => ({ id: user.id, user })));
 
     setTitle(c.title);
     setDescription(c.description);
@@ -416,22 +434,14 @@ export function CourseAdminDetailClient({ courseId }: { courseId: string }) {
 
   function exportProgressExcel() {
     if (!course) return;
-    const totalItems = assignmentLessons.length || 1;
-    const rows = course.enrollments.map((en) => {
-      const doneCount = assignmentLessons.filter((l) =>
-        attempts.some(
-          (a) =>
-            a.student.id === en.user.id &&
-            a.assignmentId === l.assignmentId &&
-            (a.status === 'submitted' || a.status === 'graded'),
-        ),
-      ).length;
+    const rows = learners.map((en) => {
+      const { done: doneCount, total, pct } = measure(en.user.id);
       return {
         'Học viên': en.user.fullName,
         Email: en.user.email,
         SĐT: en.user.phone || '',
-        'Số bài đã làm': `${doneCount}/${assignmentLessons.length}`,
-        'Tiến độ (%)': Math.round((doneCount / totalItems) * 100),
+        'Số bài đã làm': `${doneCount}/${total}`,
+        'Tiến độ (%)': pct,
       };
     });
     const ws = XLSX.utils.json_to_sheet(rows);
@@ -493,7 +503,10 @@ export function CourseAdminDetailClient({ courseId }: { courseId: string }) {
             <button
               key={t.key}
               type="button"
-              onClick={() => setMainTab(t.key)}
+              onClick={() => {
+                setMainTab(t.key);
+                if (t.key === 'progress') void loadDetail();
+              }}
               className={`px-5 py-3 text-xs font-bold cursor-pointer border-b-2 transition ${
                 mainTab === t.key
                   ? 'border-[#003366] text-[#003366] bg-white'
@@ -1293,7 +1306,7 @@ export function CourseAdminDetailClient({ courseId }: { courseId: string }) {
                     </tr>
                   </thead>
                   <tbody>
-                    {course.enrollments
+                    {learners
                       .filter(
                         (en) =>
                           !progressQuery.trim() ||
@@ -1301,16 +1314,7 @@ export function CourseAdminDetailClient({ courseId }: { courseId: string }) {
                           en.user.email.toLowerCase().includes(progressQuery.toLowerCase()),
                       )
                       .map((en) => {
-                        const total = assignmentLessons.length || 1;
-                        const done = assignmentLessons.filter((l) =>
-                          attempts.some(
-                            (a) =>
-                              a.student.id === en.user.id &&
-                              a.assignmentId === l.assignmentId &&
-                              (a.status === 'submitted' || a.status === 'graded'),
-                          ),
-                        ).length;
-                        const pct = Math.round((done / total) * 100);
+                        const { done, total, pct } = measure(en.user.id);
                         return (
                           <tr key={en.id} className="border-b border-slate-100 last:border-0">
                             <td className="p-2.5 font-bold text-[#003366]">
@@ -1320,7 +1324,7 @@ export function CourseAdminDetailClient({ courseId }: { courseId: string }) {
                             </td>
                             <td className="p-2.5 font-mono">{en.user.email}</td>
                             <td className="p-2.5">
-                              {done}/{assignmentLessons.length}
+                              {done}/{total}
                             </td>
                             <td className="p-2.5 font-bold text-emerald-700">{pct}%</td>
                           </tr>

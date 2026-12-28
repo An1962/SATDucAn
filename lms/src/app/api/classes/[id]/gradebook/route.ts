@@ -36,7 +36,14 @@ export async function GET(req: NextRequest, context: { params: Promise<{ id: str
         where: { memberRole: 'student' },
         include: {
           user: {
-            select: { id: true, fullName: true, email: true, phone: true, parentEmail: true, parentPhone: true },
+            select: {
+              id: true,
+              fullName: true,
+              email: true,
+              phone: true,
+              parentEmail: true,
+              parentPhone: true,
+            },
           },
         },
         orderBy: { joinedAt: 'asc' },
@@ -430,9 +437,23 @@ export async function POST(req: NextRequest, context: { params: Promise<{ id: st
               titles,
               cells,
               comments: body.comments || {},
+              personalized: body.personalized === true,
               feedback: body.feedback || {},
             });
           await tx.systemSetting.upsert({ where: { key }, create: { key, value }, update: { value } });
+          if (savedBefore?.value !== value)
+            await tx.notification.createMany({
+              data: members.map(({ userId }) => ({
+                userId,
+                type: 'grade_report',
+                title: 'Cập nhật bảng điểm',
+                body:
+                  String(body.topic || 'Buổi học') +
+                  ' · ' +
+                  String(body.feedback?.[userId] || 'Xem kết quả đã chấm.'),
+                link: '/student?results=1',
+              })),
+            });
         }
         return true;
       },

@@ -8,6 +8,7 @@ datasource db {
 }
 
 model User {
+  leadStatus String @default("new")
   id           String   @id @default(cuid())
   email        String   @unique
   passwordHash String   @map("password_hash")
@@ -105,6 +106,7 @@ model ExamModule {
 }
 
 model Question {
+  reviewLogId String?
   id               String  @id @default(cuid())
   moduleId         String  @map("module_id")
   orderIndex       Int     @default(0) @map("order_index")
@@ -462,6 +464,11 @@ model ClassTask {
 }
 
 model QuestionIssue {
+  category String @default("ask_teacher")
+  status String @default("open")
+  answeredById String?
+  answeredAt DateTime?
+  @@index([status, createdAt])
   id String @id @default(cuid())
   questionId String
   studentId String
@@ -476,4 +483,50 @@ model SubmissionFile {
   attemptId String @id
   name String
   content Bytes
+}
+
+model LeadInquiry {
+  id String @id @default(cuid())
+  lang String
+  fullName String
+  contact String
+  schoolOrScore String @default("")
+  targetDateOrScore String @default("")
+  timeZone String @default("")
+  source String
+  status String @default("new")
+  note String @default("")
+  createdAt DateTime @default(now())
+  @@index([source, createdAt])
+}
+
+model LessonProgress {
+  id String @id @default(cuid())
+  userId String
+  lessonId String
+  completedAt DateTime @default(now())
+  @@unique([userId, lessonId])
+  @@index([lessonId])
+}
+
+model Notification {
+  id String @id @default(cuid())
+  userId String
+  type String
+  title String
+  body String
+  link String
+  isRead Boolean @default(false)
+  createdAt DateTime @default(now())
+  @@index([userId, isRead, createdAt])
+}
+
+model VocabEntry {
+  id String @id @default(cuid())
+  userId String
+  word String
+  dataJson String
+  mastered Boolean @default(false)
+  createdAt DateTime @default(now())
+  @@unique([userId, word])
 }

@@ -4,6 +4,7 @@ import { useEffect, useMemo, useState } from 'react';
 import { scoreText, isComplete } from '@/lib/sat/marks';
 import { matchAttendanceNames, type AttendanceBulkMatchResult } from '@/lib/roster';
 import { useRouter } from 'next/navigation';
+import { Submission } from '@/components/Submission';
 import { EmailReportActions } from '@/components/reports/EmailReportActions';
 
 interface StudentRow {
@@ -50,6 +51,8 @@ export function GradebookClient({ classId }: { classId: string }) {
   const [students, setStudents] = useState<StudentRow[]>([]);
   const [columns, setAssignments] = useState<AssignmentCol[]>([]);
   const [picked, select] = useState<string[]>([]);
+  const [drawer, openDrawer] = useState<{ student: string; task: string; name: string } | null>(null);
+  const [personalized, personalize] = useState(false);
   const [comments, note] = useState<Record<string, string>>({});
   const [historyCount, archive] = useState(0);
   const assignments = columns.filter((c) => picked.includes(c.id));
@@ -62,7 +65,9 @@ export function GradebookClient({ classId }: { classId: string }) {
 
   // Bulk AI / paper attendance matcher
   const [bulkNames, setBulkNames] = useState('');
-  const [bulkMode, setBulkMode] = useState<'offline' | 'online' | 'late' | 'absent_excused' | 'absent_unexcused'>('offline');
+  const [bulkMode, setBulkMode] = useState<
+    'offline' | 'online' | 'late' | 'absent_excused' | 'absent_unexcused'
+  >('offline');
   const [bulkResult, setBulkResult] = useState<AttendanceBulkMatchResult | null>(null);
   const ambiguousStudentIds = useMemo(() => {
     const s = new Set<string>();
@@ -77,10 +82,7 @@ export function GradebookClient({ classId }: { classId: string }) {
     [columns],
   );
 
-  function applyAttendanceForStudent(
-    studentId: string,
-    mode: typeof bulkMode,
-  ) {
+  function applyAttendanceForStudent(studentId: string, mode: typeof bulkMode) {
     const statusMap: Record<typeof bulkMode, string> = {
       offline: 'present',
       online: 'present',
@@ -141,6 +143,7 @@ export function GradebookClient({ classId }: { classId: string }) {
       saved?.ids ?? data.assignments.filter((a: AssignmentCol) => a.assigned).map((a: AssignmentCol) => a.id),
     );
     note(saved?.comments || {});
+    personalize(Boolean(saved?.personalized));
     view(data.students[0]?.id || '');
     setSelectedSessionId(data.activeSessionId || 'new');
     setNewTopic(
@@ -210,7 +213,11 @@ export function GradebookClient({ classId }: { classId: string }) {
     const missing = assignments.filter((a) => !isComplete(scoresDraft[s]?.[a.id]?.status));
     const needs = assignments.filter((a) => {
       const c = scoresDraft[s]?.[a.id];
-      return c && c.rawTotal > 0 && c.rawCorrect / c.rawTotal < 0.7;
+      return (
+        c &&
+        isComplete(c.status) &&
+        (c.manualScore != null ? c.manualScore < 7 : c.rawTotal > 0 && c.rawCorrect / c.rawTotal < 0.7)
+      );
     });
     const attendance = attendanceDraft[s]?.status || 'present';
     return (
@@ -220,10 +227,19 @@ export function GradebookClient({ classId }: { classId: string }) {
         : '') +
       assignments.map((a) => a.title + ' – ' + result(s, a)).join(' · ') +
       (needs.length ? '. Cần ôn thêm ' + needs.map((a) => a.title).join(', ') + '.' : '') +
-      (missing.length ? ' Vui lòng hoàn thành các bài còn thiếu.' : '')
+      (missing.length
+        ? ' Cần bổ sung: ' + missing.map((a) => a.title).join(', ') + '.'
+        : personalized && assignments.length && !needs.length
+          ? ' Đã hoàn thành đầy đủ, hãy duy trì nhịp luyện tập.'
+          : '')
     );
   }
-  const feedback = Object.fromEntries(students.map((s) => [s.id, comments[s.id] ?? suggestion(s.id)]));
+  const feedback = Object.fromEntries(
+    students.map((s) => [
+      s.id,
+      comments[s.id] ?? (personalized ? s.fullName + ' · ' : '') + suggestion(s.id),
+    ]),
+  );
   const makeSnapshot = () =>
     students.flatMap((s) =>
       (assignments.length ? assignments : [null]).map((a, index) => ({
@@ -245,35 +261,6 @@ export function GradebookClient({ classId }: { classId: string }) {
         'Nhận xét': index === 0 ? feedback[s.id] : '',
       })),
     );
-  async function exportHistory() {
-    try {
-      const res = await fetch('/api/classes/' + classId + '/gradebook?history=1');
-      if (!res.ok) throw Error();
-      const { history }: { history: { topic: string; date: string; rows: Record<string, string>[] }[] } =
-        await res.json();
-      const x = await import('xlsx'),
-        book = x.utils.book_new();
-      x.utils.book_append_sheet(
-        book,
-        x.utils.json_to_sheet(
-          history
-            .slice()
-            .sort((a, b) => a.date.localeCompare(b.date))
-            .flatMap((h) =>
-              h.rows.map((r) => ({
-                Buổi: h.topic,
-                'Ngày học': new Date(h.date).toLocaleDateString('vi-VN'),
-                ...r,
-              })),
-            ),
-        ),
-        'Lịch sử',
-      );
-      x.writeFile(book, 'Bang-diem-lop.xlsx');
-    } catch {
-      setStatusMsg('Không tải được lịch sử. Vui lòng thử lại.');
-    }
-  }
   async function handleSaveAll() {
     setSaving(true);
     setStatusMsg('');
@@ -331,6 +318,7 @@ export function GradebookClient({ classId }: { classId: string }) {
             ]),
           ),
           comments,
+          personalized,
           assignmentIds: picked,
           topic: newTopic,
           attendance,
@@ -352,8 +340,27 @@ export function GradebookClient({ classId }: { classId: string }) {
     }
   }
 
+  const current = drawer ? scoresDraft[drawer.student]?.[drawer.task] : undefined;
+  const missingPH = students.filter(
+    (s) =>
+      !s.parentEmail ||
+      s.parentEmail.trim().length > 254 ||
+      !/^[^\s@,;<>" ]+@[^\s@,;<>" ]+\.[^\s@,;<>" ]+$/.test(s.parentEmail.trim()),
+  );
   return (
     <div className="space-y-5">
+      {drawer && (
+        <Submission
+          name={drawer.name}
+          id={current?.attemptId}
+          score={current?.manualScore ?? null}
+          comment={current?.taFeedback ?? ''}
+          close={() => openDrawer(null)}
+          save={(manualScore, taFeedback) =>
+            updateManualCell(drawer.student, drawer.task, { manualScore, taFeedback })
+          }
+        />
+      )}
       <div className="flex flex-wrap items-center justify-between gap-4">
         <div>
           <h1 className="text-2xl font-black text-slate-900">Bảng Ma Trận Điểm Danh &amp; Chấm BTVN</h1>
@@ -435,9 +442,9 @@ export function GradebookClient({ classId }: { classId: string }) {
           }
         </div>
 
-        <button className="quiet" disabled={!historyCount} onClick={exportHistory}>
-          Xuất lịch sử toàn khóa ({historyCount} buổi)
-        </button>
+        <a className="quiet" href={'/api/admin/history?classId=' + classId}>
+          Xuất báo cáo tổng hợp cả khóa (.xlsx) · {historyCount} buổi
+        </a>
       </div>
 
       <div className="bar text-sm">
@@ -552,7 +559,9 @@ export function GradebookClient({ classId }: { classId: string }) {
                 ) : (
                   bulkResult.ambiguous.map((amb, i) => (
                     <div key={i} className="p-2 rounded bg-white border border-red-200 space-y-1">
-                      <div className="font-bold text-red-700">“{amb.input}” khớp {amb.candidates.length} em:</div>
+                      <div className="font-bold text-red-700">
+                        “{amb.input}” khớp {amb.candidates.length} em:
+                      </div>
                       {amb.candidates.map((c) => (
                         <button
                           key={c.id}
@@ -678,9 +687,7 @@ export function GradebookClient({ classId }: { classId: string }) {
                 </span>
                 <span
                   className={`px-1.5 py-0.5 rounded text-[10px] font-bold ${
-                    c.taskType === 'webtest'
-                      ? 'bg-blue-100 text-blue-800'
-                      : 'bg-amber-100 text-amber-800'
+                    c.taskType === 'webtest' ? 'bg-blue-100 text-blue-800' : 'bg-amber-100 text-amber-800'
                   }`}
                 >
                   {c.taskType === 'webtest' ? 'Tự đổ điểm' : 'Manual'}
@@ -721,139 +728,164 @@ export function GradebookClient({ classId }: { classId: string }) {
               {students.map((stu, idx) => {
                 const isAmbiguous = ambiguousStudentIds.has(stu.id);
                 return (
-                <tr
-                  key={stu.id}
-                  className={
-                    isAmbiguous
-                      ? 'bg-red-100/90 ring-1 ring-inset ring-red-400'
-                      : idx % 2 === 0
-                        ? 'bg-white'
-                        : 'bg-slate-50'
-                  }
-                >
-                  <td className="p-3 border-t border-r border-slate-200 sticky left-0 bg-inherit font-bold text-slate-900">
-                    <div className="flex items-center gap-1.5">
-                      <span>{stu.fullName}</span>
-                      {isAmbiguous && (
-                        <span className="px-1.5 py-0.5 rounded bg-red-600 text-white text-[10px] font-black">
-                          TRÙNG TÊN
-                        </span>
-                      )}
-                    </div>
-                    <div className="text-[11px] font-normal text-slate-500">
-                      {stu.phone ? `${stu.phone} · ` : ''}{stu.email}
-                      <br />
-                      {stu.parentEmail || 'Thiếu email PH'}
-                    </div>
-                  </td>
-
-                  <td className="p-2.5 border-t border-r border-slate-200">
-                    <select
-                      value={attendanceDraft[stu.id]?.status || 'present'}
-                      onChange={(e) =>
-                        setAttendanceDraft((prev) => ({
-                          ...prev,
-                          [stu.id]: {
-                            ...prev[stu.id],
-                            status: e.target.value,
-                            note: prev[stu.id]?.note || '',
-                          },
-                        }))
-                      }
-                      className="w-full px-2 py-1.5 border border-slate-300 rounded bg-white font-semibold"
-                    >
-                      <option value="present">Có mặt</option>
-                      <option value="late">Đi muộn</option>
-                      <option value="absent_excused">Nghỉ có phép</option>
-                      <option value="absent_unexcused">Nghỉ không phép</option>
-                    </select>
-                  </td>
-
-                  <td className="p-2.5 border-t border-r border-slate-200">
-                    <input
-                      value={attendanceDraft[stu.id]?.note || ''}
-                      onChange={(e) =>
-                        setAttendanceDraft((prev) => ({
-                          ...prev,
-                          [stu.id]: {
-                            ...prev[stu.id],
-                            status: prev[stu.id]?.status || 'present',
-                            note: e.target.value,
-                          },
-                        }))
-                      }
-                      placeholder="Ghi chú..."
-                      className="w-full px-2 py-1.5 border border-slate-300 rounded"
-                    />
-                  </td>
-
-                  {assignments.map((a) => {
-                    const cell = scoresDraft[stu.id]?.[a.id];
-                    if (a.taskType === 'webtest') {
-                      const hasScore = cell && ['submitted', 'graded'].includes(cell.status);
-                      return (
-                        <td key={a.id} className="p-2.5 border-t border-r border-slate-200">
-                          {hasScore ? (
-                            <div className="font-bold text-[#003366]">
-                              {cell.totalScore != null
-                                ? `${cell.totalScore}/800 (${cell.rawCorrect}/${cell.rawTotal})`
-                                : `${cell.rawCorrect}/${cell.rawTotal} đúng`}
-                            </div>
-                          ) : (
-                            <span className="text-slate-400">
-                              {cell?.status === 'in_progress' ? 'Đang làm' : 'Chưa làm'}
-                            </span>
-                          )}
-                        </td>
-                      );
+                  <tr
+                    key={stu.id}
+                    className={
+                      isAmbiguous
+                        ? 'bg-red-100/90 ring-1 ring-inset ring-red-400'
+                        : idx % 2 === 0
+                          ? 'bg-white'
+                          : 'bg-slate-50'
                     }
+                  >
+                    <td className="p-3 border-t border-r border-slate-200 sticky left-0 bg-inherit font-bold text-slate-900">
+                      <div className="flex items-center gap-1.5">
+                        <span>{stu.fullName}</span>
+                        {isAmbiguous && (
+                          <span className="px-1.5 py-0.5 rounded bg-red-600 text-white text-[10px] font-black">
+                            TRÙNG TÊN
+                          </span>
+                        )}
+                      </div>
+                      <div className="text-[11px] font-normal text-slate-500">
+                        {stu.phone ? `${stu.phone} · ` : ''}
+                        {stu.email}
+                        <br />
+                        {stu.parentEmail || 'Thiếu email PH'}
+                      </div>
+                    </td>
 
-                    return (
-                      <td key={a.id} className="p-2 border-t border-r border-slate-200 space-y-1">
-                        <div className="flex items-center gap-1">
-                          {[10, 0].map((score) => (
-                            <button
-                              key={score}
-                              type="button"
-                              aria-pressed={
-                                cell?.manualScore === score && (score !== 0 || cell.status === 'missing')
-                              }
-                              onClick={() =>
-                                updateManualCell(stu.id, a.id, {
-                                  manualScore: score,
-                                  status: score === 0 ? 'missing' : 'graded',
-                                })
-                              }
-                              className="px-2 py-1 rounded border font-bold whitespace-nowrap aria-pressed:bg-blue-900 aria-pressed:text-white"
-                            >
-                              {score === 10 ? 'Đã nộp (10)' : 'Chưa nộp (0)'}
-                            </button>
-                          ))}
-                          <input
-                            type="number"
-                            min={0}
-                            max={10}
-                            step={0.5}
-                            value={cell?.manualScore ?? ''}
-                            onChange={(e) =>
-                              updateManualCell(stu.id, a.id, {
-                                manualScore: e.target.value === '' ? null : Number(e.target.value),
+                    <td className="p-2.5 border-t border-r border-slate-200">
+                      <select
+                        value={attendanceDraft[stu.id]?.status || 'present'}
+                        onChange={(e) =>
+                          setAttendanceDraft((prev) => ({
+                            ...prev,
+                            [stu.id]: {
+                              ...prev[stu.id],
+                              status: e.target.value,
+                              note: prev[stu.id]?.note || '',
+                            },
+                          }))
+                        }
+                        className="w-full px-2 py-1.5 border border-slate-300 rounded bg-white font-semibold"
+                      >
+                        <option value="present">Có mặt</option>
+                        <option value="late">Đi muộn</option>
+                        <option value="absent_excused">Nghỉ có phép</option>
+                        <option value="absent_unexcused">Nghỉ không phép</option>
+                      </select>
+                    </td>
+
+                    <td className="p-2.5 border-t border-r border-slate-200">
+                      <input
+                        value={attendanceDraft[stu.id]?.note || ''}
+                        onChange={(e) =>
+                          setAttendanceDraft((prev) => ({
+                            ...prev,
+                            [stu.id]: {
+                              ...prev[stu.id],
+                              status: prev[stu.id]?.status || 'present',
+                              note: e.target.value,
+                            },
+                          }))
+                        }
+                        placeholder="Ghi chú..."
+                        className="w-full px-2 py-1.5 border border-slate-300 rounded"
+                      />
+                    </td>
+
+                    {assignments.map((a) => {
+                      const cell = scoresDraft[stu.id]?.[a.id];
+                      if (a.taskType === 'webtest') {
+                        const hasScore = cell && ['submitted', 'graded'].includes(cell.status);
+                        return (
+                          <td key={a.id} className="p-2.5 border-t border-r border-slate-200">
+                            {hasScore ? (
+                              <div className="font-bold text-[#003366]">
+                                {cell.totalScore != null
+                                  ? `${cell.totalScore}/800 (${cell.rawCorrect}/${cell.rawTotal})`
+                                  : `${cell.rawCorrect}/${cell.rawTotal} đúng`}
+                              </div>
+                            ) : (
+                              <span className="text-slate-400">
+                                {cell?.status === 'in_progress' ? 'Đang làm' : 'Chưa làm'}
+                              </span>
+                            )}
+                          </td>
+                        );
+                      }
+
+                      return (
+                        <td
+                          key={a.id}
+                          className="p-2 border-t border-r border-slate-200 space-y-1 cursor-pointer"
+                          onClick={(e) => {
+                            if (!(e.target as HTMLElement).closest('input,button'))
+                              openDrawer({
+                                student: stu.id,
+                                task: a.id,
+                                name: stu.fullName + ' · ' + a.title,
+                              });
+                          }}
+                        >
+                          <button
+                            type="button"
+                            className="text-blue-800 font-bold underline"
+                            onClick={() =>
+                              openDrawer({
+                                student: stu.id,
+                                task: a.id,
+                                name: stu.fullName + ' · ' + a.title,
                               })
                             }
-                            placeholder="Điểm"
-                            className="w-14 px-1.5 py-1 border border-slate-300 rounded text-center font-bold"
+                          >
+                            Xem bài nộp
+                          </button>
+                          <div className="flex items-center gap-1">
+                            {[10, 0].map((score) => (
+                              <button
+                                key={score}
+                                type="button"
+                                aria-pressed={
+                                  cell?.manualScore === score && (score !== 0 || cell.status === 'missing')
+                                }
+                                onClick={() =>
+                                  updateManualCell(stu.id, a.id, {
+                                    manualScore: score,
+                                    status: score === 0 ? 'missing' : 'graded',
+                                  })
+                                }
+                                className="px-2 py-1 rounded border font-bold whitespace-nowrap aria-pressed:bg-blue-900 aria-pressed:text-white"
+                              >
+                                {score === 10 ? 'Đã nộp (10)' : 'Chưa nộp (0)'}
+                              </button>
+                            ))}
+                            <input
+                              type="number"
+                              min={0}
+                              max={10}
+                              step={0.5}
+                              value={cell?.manualScore ?? ''}
+                              onChange={(e) =>
+                                updateManualCell(stu.id, a.id, {
+                                  manualScore: e.target.value === '' ? null : Number(e.target.value),
+                                })
+                              }
+                              placeholder="Điểm"
+                              className="w-14 px-1.5 py-1 border border-slate-300 rounded text-center font-bold"
+                            />
+                          </div>
+                          <input
+                            value={cell?.taFeedback || ''}
+                            onChange={(e) => updateManualCell(stu.id, a.id, { taFeedback: e.target.value })}
+                            placeholder="Nhận xét ngắn..."
+                            className="w-full px-2 py-1 border border-slate-200 rounded text-[11px]"
                           />
-                        </div>
-                        <input
-                          value={cell?.taFeedback || ''}
-                          onChange={(e) => updateManualCell(stu.id, a.id, { taFeedback: e.target.value })}
-                          placeholder="Nhận xét ngắn..."
-                          className="w-full px-2 py-1 border border-slate-200 rounded text-[11px]"
-                        />
-                      </td>
-                    );
-                  })}
-                </tr>
+                        </td>
+                      );
+                    })}
+                  </tr>
                 );
               })}
             </tbody>
@@ -871,6 +903,32 @@ export function GradebookClient({ classId }: { classId: string }) {
           Lưu bảng điểm trước khi gửi để báo cáo dùng điểm và chuyên cần mới nhất. Chọn lại buổi để sửa lịch
           sử.
         </p>
+        <div className="bar">
+          <button
+            className="action"
+            disabled={saving}
+            onClick={() => {
+              personalize(true);
+              setStatusMsg('Đã cập nhật nhận xét theo điểm và chuyên cần, giữ nguyên các nhận xét nhập tay.');
+              mark(true);
+            }}
+          >
+            Tự sinh nhận xét cho cả lớp
+          </button>
+          <button
+            className="quiet"
+            disabled={saving}
+            onClick={() => {
+              if (confirm('Thay cả nhận xét đã nhập tay?')) {
+                personalize(true);
+                note({});
+                mark(true);
+              }
+            }}
+          >
+            Tạo lại toàn bộ
+          </button>
+        </div>
         {students.map((s) => (
           <div className="bar" key={s.id}>
             <label className="w-48">
@@ -900,6 +958,32 @@ export function GradebookClient({ classId }: { classId: string }) {
         ))}
         {students.length > 0 && (
           <>
+            <div className="p-3 rounded-xl bg-blue-50 space-y-2">
+              <strong>
+                {students.length - missingPH.length} học sinh đủ email PH · {missingPH.length} học sinh thiếu
+                email PH hoặc email không hợp lệ
+              </strong>
+              {missingPH.map((s) => (
+                <div className="bar" key={s.id}>
+                  {s.fullName} · {s.email}
+                  <button
+                    className="quiet"
+                    onClick={async () => {
+                      const text =
+                        'Kính gửi phụ huynh em ' + s.fullName + ', ' + newTopic + ' · ' + feedback[s.id];
+                      try {
+                        await navigator.clipboard.writeText(text);
+                        setStatusMsg('Đã sao chép tin nhắn cho ' + s.fullName);
+                      } catch {
+                        window.prompt('Sao chép tin nhắn', text);
+                      }
+                    }}
+                  >
+                    Copy tin nhắn Zalo
+                  </button>
+                </div>
+              ))}
+            </div>
             <select aria-label="Học sinh xem trước" value={preview} onChange={(e) => view(e.target.value)}>
               {students.map((s) => (
                 <option key={s.id} value={s.id}>
@@ -916,7 +1000,7 @@ export function GradebookClient({ classId }: { classId: string }) {
                 key={selectedSessionId + version}
                 sessionId={selectedSessionId}
                 version={version}
-                recipients={students}
+                recipients={students.map((s) => (missingPH.includes(s) ? { ...s, parentEmail: null } : s))}
                 classId={classId}
                 studentId={preview}
                 periodLabel={newTopic}

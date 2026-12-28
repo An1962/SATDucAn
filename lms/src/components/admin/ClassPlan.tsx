@@ -25,6 +25,7 @@ function toggle(ids: string[], id: string) {
 export function ClassPlan({ id, refresh }: { id: string; refresh: () => void }) {
   const [plan, load] = useState<Plan>(),
     [filter, findTask] = useState(''),
+    [flag, choose] = useState(''),
     [incomplete, onlyMissing] = useState(false),
     [query, search] = useState(''),
     [ids, pick] = useState<string[]>([]),
@@ -85,8 +86,14 @@ export function ClassPlan({ id, refresh }: { id: string; refresh: () => void }) 
     const qLower = query.toLowerCase();
     return (
       (s.fullName + ' ' + s.email).toLowerCase().includes(qLower) ||
-      (s.phone || '').replace(/[\s.\-()]/g, '').toLowerCase().includes(qCompact) ||
-      (s.parentPhone || '').replace(/[\s.\-()]/g, '').toLowerCase().includes(qCompact)
+      (s.phone || '')
+        .replace(/[\s.\-()]/g, '')
+        .toLowerCase()
+        .includes(qCompact) ||
+      (s.parentPhone || '')
+        .replace(/[\s.\-()]/g, '')
+        .toLowerCase()
+        .includes(qCompact)
     );
   });
   return (
@@ -114,6 +121,16 @@ export function ClassPlan({ id, refresh }: { id: string; refresh: () => void }) 
           </span>
         ))}
         <label>
+          <select aria-label="Lọc checklist" value={flag} onChange={(e) => choose(e.target.value)}>
+            <option value="">Tất cả học viên</option>
+            <option value="any">Thiếu ít nhất một mục</option>
+            <option value="email">Thiếu email PH</option>
+            {Object.entries(checks).map(([f, v]) => (
+              <option key={f} value={f}>
+                Thiếu · {v}
+              </option>
+            ))}
+          </select>{' '}
           <input type="checkbox" checked={incomplete} onChange={(e) => onlyMissing(e.target.checked)} /> Thiếu
           thông tin PH ({roster.filter(missing).length})
         </label>
@@ -137,6 +154,12 @@ export function ClassPlan({ id, refresh }: { id: string; refresh: () => void }) 
               const m = members.get(s.id);
               return (
                 m &&
+                (!flag ||
+                  (flag === 'any'
+                    ? !s.parentEmail || Object.keys(checks).some((k) => !m[k as Flag])
+                    : flag === 'email'
+                      ? !s.parentEmail
+                      : !m[flag as Flag])) &&
                 (!incomplete || missing(s)) && (
                   <tr key={s.id}>
                     <td>
@@ -144,8 +167,10 @@ export function ClassPlan({ id, refresh }: { id: string; refresh: () => void }) 
                       <div>{s.email}</div>
                     </td>
                     <td>
-                      {s.parentEmail && s.parentName && s.parentPhone ? '✓ Đủ' : 'Còn thiếu'} · {s.parentName}{' '}
-                      {s.parentEmail} {s.parentPhone}
+                      <b className={s.parentEmail ? 'text-emerald-700' : 'text-amber-800'}>
+                        {s.parentEmail ? 'Đủ email PH' : 'Thiếu email PH'}
+                      </b>{' '}
+                      · {s.parentName} {s.parentEmail} {s.parentPhone}
                     </td>
                     {(Object.keys(checks) as Flag[]).map((f) => (
                       <td key={f}>
@@ -190,7 +215,10 @@ export function ClassPlan({ id, refresh }: { id: string; refresh: () => void }) 
         </summary>
         <div className="grid sm:grid-cols-2 gap-1.5 my-2">
           {plan.courses.map((c) => (
-            <label className="flex items-center gap-2 py-1.5 px-2.5 rounded-lg border border-slate-200 bg-slate-50 text-sm cursor-pointer" key={c.id}>
+            <label
+              className="flex items-center gap-2 py-1.5 px-2.5 rounded-lg border border-slate-200 bg-slate-50 text-sm cursor-pointer"
+              key={c.id}
+            >
               <input
                 type="checkbox"
                 checked={c.isFree || grants.includes(c.id)}

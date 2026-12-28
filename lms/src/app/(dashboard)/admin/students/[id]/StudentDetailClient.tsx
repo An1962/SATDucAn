@@ -127,6 +127,9 @@ export function StudentDetailClient({ studentId }: { studentId: string }) {
           </Link>
           <div className="flex items-center gap-3 mt-1">
             <h1 className="text-2xl font-black text-slate-900">{student.fullName}</h1>
+            <a className="quiet" href={'/api/admin/history?studentId=' + studentId}>
+              Xuất báo cáo tổng hợp cả khóa (.xlsx)
+            </a>
             {student.isLocked ? (
               <span className="px-2.5 py-0.5 rounded bg-red-100 text-red-700 text-xs font-bold">Đã khóa</span>
             ) : (

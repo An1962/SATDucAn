@@ -3,17 +3,33 @@ import { prisma } from '@/lib/db';
 import { requireRole } from '@/lib/auth';
 
 export async function GET() {
-  const auth = await requireRole(['admin', 'ta']);
+  const auth = await requireRole(['admin']);
   if (auth.error) return auth.error;
 
   const [leads, maxDevicesSetting, enforceSetting] = await Promise.all([
     prisma.user.findMany({
       where: { source: 'self_registered' },
-      include: {
+      select: {
+        id: true,
+        email: true,
+        fullName: true,
+        phone: true,
+        parentPhone: true,
+        parentEmail: true,
+        targetScore: true,
+        createdAt: true,
+        leadStatus: true,
+        leadNote: true,
         attempts: {
           orderBy: { startedAt: 'desc' },
           take: 1,
-          include: { assignment: { select: { title: true } } },
+          select: {
+            status: true,
+            rawCorrect: true,
+            rawTotal: true,
+            totalScore: true,
+            assignment: { select: { title: true } },
+          },
         },
       },
       orderBy: { createdAt: 'desc' },
@@ -24,6 +40,7 @@ export async function GET() {
 
   return NextResponse.json({
     leads,
+    inquiries: await prisma.leadInquiry.findMany({ orderBy: { createdAt: 'desc' } }),
     securitySettings: {
       maxDevices: Number(maxDevicesSetting?.value || 2),
       enforceDeviceLimit: enforceSetting?.value !== 'false',
@@ -36,6 +53,25 @@ export async function PATCH(req: NextRequest) {
   if (auth.error) return auth.error;
 
   const body = await req.json();
+  if (body?.action === 'follow') {
+    const { status, note, source, id } = body;
+    if (
+      !['new', 'contacted', 'enrolled'].includes(status) ||
+      typeof note !== 'string' ||
+      note.length > 1500 ||
+      typeof id !== 'string' ||
+      !['landing_vi', 'landing_en', 'diagnostic'].includes(source)
+    )
+      return new Response(null, { status: 400 });
+    const result =
+      source === 'diagnostic'
+        ? await prisma.user.updateMany({
+            where: { id, source: 'self_registered' },
+            data: { leadStatus: status, leadNote: note },
+          })
+        : await prisma.leadInquiry.updateMany({ where: { id, source }, data: { status, note } });
+    return NextResponse.json({ ok: !!result.count }, { status: result.count ? 200 : 404 });
+  }
   if (body?.action === 'update_security') {
     const maxDevices = Math.max(1, Math.min(10, Number(body?.maxDevices) || 2));
     const enforce = Boolean(body?.enforceDeviceLimit);

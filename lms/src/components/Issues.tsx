@@ -4,8 +4,10 @@ import { MathContent } from './MathContent';
 type Issue = {
   id: string;
   description: string;
+  status: string;
   response: string;
   question?: {
+    stimulusHtml: string;
     stemHtml: string;
     orderIndex: number;
     module: { moduleIndex: number; exam: { id: string; title: string } };
@@ -20,13 +22,17 @@ export function Issues({ staff = false }: { staff?: boolean }) {
         if (Array.isArray(data)) set(data);
       });
   useEffect(() => {
-    void reload();
+    void reload().catch(() => {});
   }, []);
   if (!staff && !rows.length) return null;
   return (
-    <details className="panel">
+    <details
+      id="qa"
+      className="panel"
+      open={typeof window !== 'undefined' && location.search.includes('qa=1')}
+    >
       <summary>
-        Câu hỏi được báo cáo · {rows.length} ({rows.filter((i) => !i.response).length} chờ giải đáp)
+        Hỏi bài & báo lỗi · {rows.length} ({rows.filter((i) => i.status === 'open').length} chờ giải đáp)
       </summary>
       {rows.map((i) => (
         <article className="py-3 space-y-2 border-b" key={i.id}>
@@ -36,6 +42,7 @@ export function Issues({ staff = false }: { staff?: boolean }) {
                 {i.question.module.exam.title} · Module {i.question.module.moduleIndex} · Câu{' '}
                 {i.question.orderIndex + 1}
               </b>
+              <MathContent html={i.question.stimulusHtml || ''} />
               <MathContent html={i.question.stemHtml} />
               {staff && (
                 <a className="quiet" href={'/admin/exams/' + i.question.module.exam.id + '/edit'}>
@@ -44,7 +51,8 @@ export function Issues({ staff = false }: { staff?: boolean }) {
               )}
             </>
           )}
-          <p>{i.description}</p>
+          <MathContent html={i.description} />
+          {i.status === 'resolved' && <b>Đã chữa xong</b>}
           {i.response && <MathContent html={i.response} />}
           {staff && (
             <form

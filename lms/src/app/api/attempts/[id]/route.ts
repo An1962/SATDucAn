@@ -1,3 +1,4 @@
+import { applySpacedReview } from '@/lib/sat/spaced-repetition';
 import { effectiveDeadline } from '@/lib/access';
 import { checkTask } from '@/lib/access';
 import { NextRequest, NextResponse } from 'next/server';
@@ -88,8 +89,7 @@ function buildReviewModules(
     });
 
     const secLabel = mod.section === 'math' ? 'Toán học' : 'Đọc & Viết';
-    const tierLabel =
-      mod.difficultyTier && mod.difficultyTier !== 'base' ? ` (${mod.difficultyTier})` : '';
+    const tierLabel = mod.difficultyTier && mod.difficultyTier !== 'base' ? ` (${mod.difficultyTier})` : '';
     return {
       moduleIndex: mod.moduleIndex,
       section: mod.section,
@@ -174,7 +174,8 @@ export async function GET(_req: NextRequest, context: { params: Promise<{ id: st
   }
 
   return NextResponse.json({
-    attempt: auth.user.role === 'student' ? { ...attempt, assignment: undefined, answers: undefined } : attempt,
+    attempt:
+      auth.user.role === 'student' ? { ...attempt, assignment: undefined, answers: undefined } : attempt,
     allowReview: reveal,
     runnerPayload: {
       attemptId: attempt.id,
@@ -418,29 +419,49 @@ export async function POST(req: NextRequest, context: { params: Promise<{ id: st
           })),
         });
 
+        const original = new Map(questions.filter((q) => q.reviewLogId).map((q) => [q.id, q.reviewLogId!]));
+        if (original.size) {
+          const logs = await tx.errorLog.findMany({
+            where: { id: { in: [...original.values()] }, studentId: attempt.studentId },
+          });
+          for (const row of answerRows) {
+            const log = logs.find((l) => l.id === original.get(row.questionId));
+            if (!log || !['correct', 'incorrect'].includes(row.status)) continue;
+            await tx.errorLog.update({
+              where: { id: log.id },
+              data: {
+                ...applySpacedReview(log, row.isCorrect ? 'easy' : 'again'),
+                lastAttemptId: attempt.id,
+                userAnswer: row.userAnswer,
+              },
+            });
+          }
+        }
         if (incorrectRows.length > 0) {
           await Promise.all(
-            incorrectRows.map((row) =>
-              tx.errorLog.upsert({
-                where: {
-                  studentId_questionId: { studentId: attempt.studentId, questionId: row.questionId },
-                },
-                update: {
-                  lastAttemptId: attempt.id,
-                  userAnswer: row.userAnswer,
-                  dueAt: new Date(),
-                  resolved: false,
-                },
-                create: {
-                  studentId: attempt.studentId,
-                  questionId: row.questionId,
-                  lastAttemptId: attempt.id,
-                  userAnswer: row.userAnswer,
-                  dueAt: new Date(),
-                  resolved: false,
-                },
-              }),
-            ),
+            incorrectRows
+              .filter((row) => !original.has(row.questionId))
+              .map((row) =>
+                tx.errorLog.upsert({
+                  where: {
+                    studentId_questionId: { studentId: attempt.studentId, questionId: row.questionId },
+                  },
+                  update: {
+                    lastAttemptId: attempt.id,
+                    userAnswer: row.userAnswer,
+                    dueAt: new Date(),
+                    resolved: false,
+                  },
+                  create: {
+                    studentId: attempt.studentId,
+                    questionId: row.questionId,
+                    lastAttemptId: attempt.id,
+                    userAnswer: row.userAnswer,
+                    dueAt: new Date(),
+                    resolved: false,
+                  },
+                }),
+              ),
           );
         }
       }

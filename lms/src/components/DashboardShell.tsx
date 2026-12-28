@@ -1,5 +1,6 @@
 'use client';
 
+import { Bell } from './Bell';
 import { Reminders } from './Homework';
 import Link from 'next/link';
 import { useEffect, useState } from 'react';
@@ -15,15 +16,16 @@ const STAFF_GROUPS: NavGroup[] = [
   {
     title: 'Vận hành lớp học',
     items: [
-      { href: '/admin/students', label: 'Học viên' },
-      { href: '/admin/classes', label: 'Lớp học & Giao bài' },
       { href: '/ta/gradebook', label: 'Điểm danh & Bảng điểm' },
+      { href: '/admin/classes', label: 'Lớp học & Checklist' },
+      { href: '/admin/students', label: 'Học viên' },
       { href: '/ta/assignments', label: 'Chi tiết bài nộp' },
     ],
   },
   {
     title: 'Nội dung & Đề thi',
     items: [
+      { href: '/admin/qa', label: 'Hỏi đáp & Báo lỗi' },
       { href: '/admin/courses', label: 'Khóa học' },
       { href: '/admin/exams', label: 'Ngân hàng đề' },
       { href: '/admin/instructors', label: 'Giảng viên', adminOnly: true },
@@ -65,6 +67,22 @@ export function DashboardShell({ user, children }: { user: SessionUser; children
     run();
     const timer = setInterval(run, 3600000);
     return () => clearInterval(timer);
+  }, [isStaff]);
+  const [openCount, count] = useState(0);
+  useEffect(() => {
+    if (!isStaff) return;
+    const run = () =>
+      void fetch('/api/issues?count=1')
+        .then((r) => r.json())
+        .then((v) => count(v.count || 0))
+        .catch(() => {});
+    run();
+    const id = setInterval(run, 60000);
+    window.addEventListener('qa-change', run);
+    return () => {
+      clearInterval(id);
+      window.removeEventListener('qa-change', run);
+    };
   }, [isStaff]);
   const roleLabel = user.role === 'admin' ? 'Admin' : user.role === 'ta' ? 'Trợ giảng' : 'Học sinh';
 
@@ -172,27 +190,30 @@ export function DashboardShell({ user, children }: { user: SessionUser; children
           </div>
 
           {!isStaff ? (
-            <details className="relative shrink-0">
-              <summary className="cursor-pointer rounded-lg bg-white/10 px-3 py-2 text-sm font-bold">
-                Tài khoản
-              </summary>
-              <div className="absolute right-0 mt-2 w-56 p-3 shadow-xl rounded-xl bg-white text-slate-900 border border-slate-200">
-                <strong className="block break-words px-2 py-2">{user.fullName}</strong>
-                <button
-                  className="p-2 w-full text-left hover:bg-blue-50"
-                  onClick={(e) => {
-                    e.currentTarget.closest('details')?.removeAttribute('open');
-                    setPwdMsg(null);
-                    setShowPwdModal(true);
-                  }}
-                >
-                  Đổi mật khẩu
-                </button>
-                <button onClick={handleLogout} className="p-2 w-full text-left hover:bg-blue-50">
-                  Đăng xuất
-                </button>
-              </div>
-            </details>
+            <>
+              <Bell />
+              <details className="relative shrink-0">
+                <summary className="cursor-pointer rounded-lg bg-white/10 px-3 py-2 text-sm font-bold">
+                  Tài khoản
+                </summary>
+                <div className="absolute right-0 mt-2 w-56 p-3 shadow-xl rounded-xl bg-white text-slate-900 border border-slate-200">
+                  <strong className="block break-words px-2 py-2">{user.fullName}</strong>
+                  <button
+                    className="p-2 w-full text-left hover:bg-blue-50"
+                    onClick={(e) => {
+                      e.currentTarget.closest('details')?.removeAttribute('open');
+                      setPwdMsg(null);
+                      setShowPwdModal(true);
+                    }}
+                  >
+                    Đổi mật khẩu
+                  </button>
+                  <button onClick={handleLogout} className="p-2 w-full text-left hover:bg-blue-50">
+                    Đăng xuất
+                  </button>
+                </div>
+              </details>
+            </>
           ) : (
             <div className="flex items-center gap-2 shrink-0">
               <div className="text-right hidden sm:block">
@@ -258,7 +279,16 @@ export function DashboardShell({ user, children }: { user: SessionUser; children
                           }`}
                         >
                           <span className="w-2 h-2 rounded-full bg-current shrink-0 opacity-75" />
-                          {!sidebarCollapsed && <span className="truncate">{item.label}</span>}
+                          {!sidebarCollapsed && (
+                            <span className="truncate">
+                              {item.label}
+                              {item.href === '/admin/qa' && (
+                                <b className="ml-1 px-1.5 rounded-full bg-amber-300 text-slate-900">
+                                  {openCount}
+                                </b>
+                              )}
+                            </span>
+                          )}
                         </Link>
                       );
                     })}

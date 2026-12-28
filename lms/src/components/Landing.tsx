@@ -105,9 +105,7 @@ function UnlockBookMockup({
             </div>
 
             <div className="border-t border-[#FFD700]/40 pt-3.5">
-              <p className="text-[10px] font-extrabold uppercase tracking-[0.18em] text-[#FFD700]">
-                {brand}
-              </p>
+              <p className="text-[10px] font-extrabold uppercase tracking-[0.18em] text-[#FFD700]">{brand}</p>
               <p className="mt-0.5 text-[11px] text-blue-100/90">Reading & Writing • Math</p>
             </div>
           </div>
@@ -117,13 +115,7 @@ function UnlockBookMockup({
   );
 }
 
-export function Landing({
-  initial,
-  edit = false,
-}: {
-  initial: AdminLandingBlock[];
-  edit?: boolean;
-}) {
+export function Landing({ initial, edit = false }: { initial: AdminLandingBlock[]; edit?: boolean }) {
   const [lang, setLang] = useState<Lang>('vi');
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
 
@@ -143,9 +135,7 @@ export function Landing({
   const [formSubmitted, setFormSubmitted] = useState(false);
 
   // Preserved Admin editable highlights state (only used on /admin/landing when edit === true)
-  const [items, setItems] = useState<AdminLandingBlock[]>(
-    initial.length ? initial : DEFAULT_ADMIN_BLOCKS,
-  );
+  const [items, setItems] = useState<AdminLandingBlock[]>(initial.length ? initial : DEFAULT_ADMIN_BLOCKS);
   const [dragIndex, setDragIndex] = useState(-1);
   const [adminMsg, setAdminMsg] = useState('');
 
@@ -194,18 +184,18 @@ export function Landing({
       if (scoreFilter === '1600' && student.score !== 1600) return false;
       if (scoreFilter === '1590' && student.score !== 1590) return false;
       if (!q) return true;
-      const haystack = `${student.name} ${student.birthYear} ${student.viTrack} ${student.enTrack} ${student.enGrade} ${student.score}`.toLowerCase();
+      const haystack =
+        `${student.name} ${student.birthYear} ${student.viTrack} ${student.enTrack} ${student.enGrade} ${student.score}`.toLowerCase();
       return haystack.includes(q);
     });
   }, [scoreFilter, searchQuery]);
 
   const isSearching = searchQuery.trim().length > 0;
   const visibleStudents =
-    showAllStudents || isSearching
-      ? filteredStudents
-      : filteredStudents.slice(0, DEFAULT_VISIBLE_COUNT);
+    showAllStudents || isSearching ? filteredStudents : filteredStudents.slice(0, DEFAULT_VISIBLE_COUNT);
 
-  function handleRegisterSubmit(e: FormEvent) {
+  const [sending, wait] = useState(false);
+  async function handleRegisterSubmit(e: FormEvent) {
     e.preventDefault();
     setFormError('');
     if (!formName.trim() || !formContact.trim()) {
@@ -220,7 +210,38 @@ export function Landing({
       setFormError(content.register.fields.checkboxError || 'Please check the confirmation box.');
       return;
     }
-    setFormSubmitted(true);
+    if (sending || edit) return;
+    wait(true);
+    try {
+      const r = await fetch('/api/public/leads', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          lang,
+          fullName: formName,
+          contact: formContact,
+          schoolOrScore: formThird,
+          targetDateOrScore: formFourth,
+          timeZone: formFifth,
+        }),
+      });
+      if (r.status === 400)
+        return setFormError(
+          lang === 'vi'
+            ? 'Kiểm tra họ tên, email hoặc số điện thoại (8–15 chữ số).'
+            : 'Check your name, email or phone number (8–15 digits).',
+        );
+      if (!r.ok) throw Error();
+      setFormSubmitted(true);
+    } catch {
+      setFormError(
+        lang === 'vi'
+          ? 'Chưa gửi được. Hãy thử lại sau một phút.'
+          : 'Unable to send. Please try again in a minute.',
+      );
+    } finally {
+      wait(false);
+    }
   }
 
   return (
@@ -275,9 +296,7 @@ export function Landing({
                 type="button"
                 onClick={() => handleLanguageSwitch('vi')}
                 className={`rounded-full px-2.5 py-1 transition ${
-                  lang === 'vi'
-                    ? 'bg-[#FFD700] text-[#003366] shadow-sm'
-                    : 'text-blue-100 hover:text-white'
+                  lang === 'vi' ? 'bg-[#FFD700] text-[#003366] shadow-sm' : 'text-blue-100 hover:text-white'
                 }`}
               >
                 VI
@@ -286,9 +305,7 @@ export function Landing({
                 type="button"
                 onClick={() => handleLanguageSwitch('en')}
                 className={`rounded-full px-2.5 py-1 transition ${
-                  lang === 'en'
-                    ? 'bg-[#FFD700] text-[#003366] shadow-sm'
-                    : 'text-blue-100 hover:text-white'
+                  lang === 'en' ? 'bg-[#FFD700] text-[#003366] shadow-sm' : 'text-blue-100 hover:text-white'
                 }`}
               >
                 EN
@@ -408,9 +425,7 @@ export function Landing({
           <h2 className="mt-3 text-2xl font-black tracking-tight text-[#003366] sm:text-4xl">
             {content.proof.title}
           </h2>
-          <p className="mt-3 text-sm leading-relaxed text-slate-600 sm:text-base">
-            {content.proof.subtitle}
-          </p>
+          <p className="mt-3 text-sm leading-relaxed text-slate-600 sm:text-base">{content.proof.subtitle}</p>
         </div>
 
         {lang === 'vi' && content.proof.viSchools && content.proof.viTracks ? (
@@ -448,19 +463,14 @@ export function Landing({
             <div className="rounded-2xl border border-[#c9ddf4] bg-white p-6 shadow-sm flex flex-col justify-between">
               <div>
                 <div className="flex items-center justify-between gap-2 border-b border-slate-100 pb-4">
-                  <h3 className="text-lg font-extrabold text-[#003366]">
-                    Giải mã 74% không phải Chuyên Anh
-                  </h3>
+                  <h3 className="text-lg font-extrabold text-[#003366]">Giải mã 74% không phải Chuyên Anh</h3>
                   <span className="rounded-full bg-[#FFD700]/25 border border-[#FFD700] px-3 py-1 text-xs font-extrabold text-[#003366]">
                     25 / 34 bạn
                   </span>
                 </div>
                 <div className="mt-5 space-y-4">
                   {content.proof.viTracks.map((t) => (
-                    <div
-                      key={t.name}
-                      className="rounded-xl border border-[#dbeafe] bg-[#eff6ff]/60 p-4"
-                    >
+                    <div key={t.name} className="rounded-xl border border-[#dbeafe] bg-[#eff6ff]/60 p-4">
                       <div className="flex items-center justify-between gap-2">
                         <span className="text-sm font-bold text-[#003366]">{t.name}</span>
                         <span className="text-sm font-black text-[#004488]">
@@ -482,7 +492,8 @@ export function Landing({
                 </div>
               </div>
               <p className="mt-5 rounded-xl bg-gradient-to-r from-[#004488] to-[#003366] border-l-4 border-[#FFD700] px-4 py-3 text-xs font-semibold leading-relaxed text-white">
-                Digital SAT Reading & Writing là bài thi tư duy logic có cấu trúc — không phụ thuộc cảm tính bản ngữ. Học sinh khối Tự nhiên hoàn toàn có thể đạt 1590–1600 ngay từ lớp 10–11.
+                Digital SAT Reading & Writing là bài thi tư duy logic có cấu trúc — không phụ thuộc cảm tính
+                bản ngữ. Học sinh khối Tự nhiên hoàn toàn có thể đạt 1590–1600 ngay từ lớp 10–11.
               </p>
             </div>
           </div>
@@ -491,10 +502,7 @@ export function Landing({
           <div className="mt-10 space-y-6">
             <div className="grid gap-6 md:grid-cols-2">
               {content.proof.enHighlights?.map((item) => (
-                <div
-                  key={item.title}
-                  className="rounded-2xl border border-[#c9ddf4] bg-white p-6 shadow-sm"
-                >
+                <div key={item.title} className="rounded-2xl border border-[#c9ddf4] bg-white p-6 shadow-sm">
                   <span className="inline-block rounded-full bg-[#004488] px-3 py-1 text-xs font-extrabold text-[#FFD700]">
                     {item.stat}
                   </span>
@@ -510,19 +518,14 @@ export function Landing({
               </p>
               <div className="mt-5 grid gap-4 md:grid-cols-3">
                 {content.proof.enAlumni?.map((alum) => (
-                  <div
-                    key={alum.name}
-                    className="rounded-xl border border-white/20 bg-white/10 p-4"
-                  >
+                  <div key={alum.name} className="rounded-xl border border-white/20 bg-white/10 p-4">
                     <div className="flex items-center justify-between gap-2">
                       <strong className="text-base font-extrabold text-white">{alum.name}</strong>
                       <span className="shrink-0 rounded-md bg-[#FFD700] px-2 py-0.5 text-xs font-black text-[#003366]">
                         {alum.score}
                       </span>
                     </div>
-                    <p className="mt-2 text-xs leading-relaxed text-blue-100">
-                      {alum.achievement}
-                    </p>
+                    <p className="mt-2 text-xs leading-relaxed text-blue-100">{alum.achievement}</p>
                   </div>
                 ))}
               </div>
@@ -616,9 +619,7 @@ export function Landing({
                       <span className="text-[11px] font-bold text-[#004488]/60">
                         #{String(student.id).padStart(2, '0')}
                       </span>
-                      <h3 className="truncate text-base font-extrabold text-[#003366]">
-                        {student.name}
-                      </h3>
+                      <h3 className="truncate text-base font-extrabold text-[#003366]">{student.name}</h3>
                     </div>
                     <span
                       className={`shrink-0 rounded-lg px-2.5 py-1 text-xs font-black tracking-wide ${
@@ -652,9 +653,7 @@ export function Landing({
                 onClick={() => setShowAllStudents((v) => !v)}
                 className="inline-flex items-center gap-2 rounded-xl border-2 border-[#004488] bg-white px-6 py-3 text-sm font-extrabold text-[#004488] transition hover:bg-[#004488] hover:text-white"
               >
-                {showAllStudents
-                  ? content.hallOfFame.collapseLabel
-                  : content.hallOfFame.showAllLabel}
+                {showAllStudents ? content.hallOfFame.collapseLabel : content.hallOfFame.showAllLabel}
               </button>
             </div>
           )}
@@ -758,9 +757,7 @@ export function Landing({
               <span className="inline-flex h-10 w-10 items-center justify-center rounded-xl bg-[#004488] text-sm font-black text-[#FFD700]">
                 {pillar.index}
               </span>
-              <h3 className="mt-4 text-base font-extrabold leading-snug text-[#003366]">
-                {pillar.title}
-              </h3>
+              <h3 className="mt-4 text-base font-extrabold leading-snug text-[#003366]">{pillar.title}</h3>
               <p className="mt-2.5 text-sm leading-relaxed text-slate-600">{pillar.description}</p>
             </article>
           ))}
@@ -768,13 +765,19 @@ export function Landing({
       </section>
 
       {/* SECTION 6: PROGRAMS & TUITION (VI vs EN) */}
-      {lang==='vi'&&items.length>0&&<section aria-label="Thông tin lớp học" className="mx-auto max-w-6xl px-4 pb-12 sm:px-6">
-        <div className="grid gap-4 md:grid-cols-3">{items.map((block,i)=><article key={i} className="rounded-2xl border border-blue-100 bg-white p-6 shadow-sm">
-          <div className="mb-4 h-1 w-10 rounded bg-[#FFD700]"/>
-          <h3 className="text-xl font-bold text-[#003366]">{block.title}</h3>
-          <p className="mt-2 whitespace-pre-line leading-7 text-slate-700">{block.body}</p>
-        </article>)}</div>
-      </section>}
+      {lang === 'vi' && items.length > 0 && (
+        <section aria-label="Thông tin lớp học" className="mx-auto max-w-6xl px-4 pb-12 sm:px-6">
+          <div className="grid gap-4 md:grid-cols-3">
+            {items.map((block, i) => (
+              <article key={i} className="rounded-2xl border border-blue-100 bg-white p-6 shadow-sm">
+                <div className="mb-4 h-1 w-10 rounded bg-[#FFD700]" />
+                <h3 className="text-xl font-bold text-[#003366]">{block.title}</h3>
+                <p className="mt-2 whitespace-pre-line leading-7 text-slate-700">{block.body}</p>
+              </article>
+            ))}
+          </div>
+        </section>
+      )}
       <section id="programs" className="border-y border-[#dbeafe] bg-white py-14 sm:py-20">
         <div className="mx-auto max-w-6xl px-4 sm:px-6">
           <div className="max-w-3xl">
@@ -799,9 +802,7 @@ export function Landing({
                   <h3 className="mt-4 text-2xl font-black text-white sm:text-3xl">
                     {content.programs.viClass.name}
                   </h3>
-                  <p className="mt-2 text-sm font-bold text-[#FFD700]">
-                    {content.programs.viClass.schedule}
-                  </p>
+                  <p className="mt-2 text-sm font-bold text-[#FFD700]">{content.programs.viClass.schedule}</p>
                   <div className="mt-3 flex flex-wrap gap-2 text-xs text-blue-100">
                     <span className="rounded-lg border border-white/20 bg-white/10 px-3 py-1.5 font-semibold">
                       {content.programs.viClass.format}
@@ -955,9 +956,7 @@ export function Landing({
               >
                 {content.register.contactValue}
               </a>
-              <p className="mt-2 text-xs leading-relaxed text-slate-600">
-                {content.register.contactNote}
-              </p>
+              <p className="mt-2 text-xs leading-relaxed text-slate-600">{content.register.contactNote}</p>
             </div>
 
             <div className="mt-5">
@@ -974,16 +973,18 @@ export function Landing({
             {formSubmitted ? (
               <div className="space-y-4 py-4">
                 <div className="inline-flex h-12 w-12 items-center justify-center rounded-full bg-emerald-100 text-emerald-700">
-                  <svg className="h-6 w-6" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2.5}>
+                  <svg
+                    className="h-6 w-6"
+                    fill="none"
+                    viewBox="0 0 24 24"
+                    stroke="currentColor"
+                    strokeWidth={2.5}
+                  >
                     <path strokeLinecap="round" strokeLinejoin="round" d="M5 13l4 4L19 7" />
                   </svg>
                 </div>
-                <h3 className="text-2xl font-black text-[#003366]">
-                  {content.register.successTitle}
-                </h3>
-                <p className="text-sm leading-relaxed text-slate-600">
-                  {content.register.successBody}
-                </p>
+                <h3 className="text-2xl font-black text-[#003366]">{content.register.successTitle}</h3>
+                <p className="text-sm leading-relaxed text-slate-600">{content.register.successBody}</p>
                 <div className="flex flex-wrap gap-3 pt-2">
                   <Link
                     href="/diagnostic"
@@ -1097,9 +1098,10 @@ export function Landing({
 
                 <button
                   type="submit"
+                  disabled={sending || edit}
                   className="w-full rounded-xl bg-[#004488] px-6 py-3.5 text-sm font-black text-white shadow-md transition hover:bg-[#003366] sm:text-base"
                 >
-                  {content.register.submitLabel}
+                  {sending ? (lang === 'vi' ? 'Đang gửi…' : 'Sending…') : content.register.submitLabel}
                 </button>
               </form>
             )}
@@ -1175,9 +1177,7 @@ export function Landing({
                     method: 'POST',
                     body: JSON.stringify({ items }),
                   });
-                  setAdminMsg(
-                    r.ok ? 'Đã cập nhật trang chủ.' : 'Kiểm tra tiêu đề và nội dung từng khối.',
-                  );
+                  setAdminMsg(r.ok ? 'Đã cập nhật trang chủ.' : 'Kiểm tra tiêu đề và nội dung từng khối.');
                 }}
               >
                 Lưu trang chủ
@@ -1202,9 +1202,7 @@ export function Landing({
                 <strong className="text-base font-black tracking-wide text-white">
                   {content.footer.brand}
                 </strong>
-                <p className="mt-1.5 text-sm leading-relaxed text-blue-200/85">
-                  {content.footer.tagline}
-                </p>
+                <p className="mt-1.5 text-sm leading-relaxed text-blue-200/85">{content.footer.tagline}</p>
               </div>
             </div>
 

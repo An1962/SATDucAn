@@ -1,6 +1,7 @@
 'use client';
 import { useSearchParams } from 'next/navigation';
 import { SubmitTask } from '@/components/Homework';
+import { ProgressChart } from '@/components/ProgressChart';
 import { Issues } from '@/components/Issues';
 import Link from 'next/link';
 import { useEffect, useState } from 'react';
@@ -242,7 +243,13 @@ export function StudentHomeClient({ name, schedule }: { name: string; schedule?:
     [loading, wait] = useState(true),
     [error, setError] = useState(''),
     [version, reload] = useState(0);
-  const task = useSearchParams().get('task');
+  const params = useSearchParams();
+  const task = params.get('task');
+  const qa = params.get('qa');
+  const results = params.get('results');
+  useEffect(() => {
+    if (results) select(3);
+  }, [results]);
   const [focus, setFocus] = useState(task);
   function clearFocus() {
     if (focus) window.history.replaceState(null, '', '/student');
@@ -343,6 +350,7 @@ export function StudentHomeClient({ name, schedule }: { name: string; schedule?:
           </button>
         </div>
       )}
+      {qa && <Issues />}
       {loading ? (
         <p role="status">Đang tải bài học…</p>
       ) : (
@@ -407,6 +415,7 @@ export function StudentHomeClient({ name, schedule }: { name: string; schedule?:
               )}
             </section>
           )}
+          {!focus && <ProgressChart />}
           <section className="space-y-3">
             <div className="flex flex-wrap gap-3 items-center justify-between">
               <h2 className="text-xl font-bold">Bài tập & thi thử</h2>
@@ -476,7 +485,7 @@ export function StudentHomeClient({ name, schedule }: { name: string; schedule?:
           </section>
         </>
       )}
-      <Issues />
+      {!qa && <Issues />}
     </div>
   );
 }

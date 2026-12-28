@@ -152,6 +152,18 @@ export async function POST(req: NextRequest) {
           deliveryKey,
           ...render(report),
         });
+        if (result.status === 'sent')
+          await prisma.notification
+            .create({
+              data: {
+                userId: user.id,
+                type: 'grade_report',
+                title: 'Đã gửi báo cáo phụ huynh',
+                body: 'Bạn có thể xem lại kết quả học tập.',
+                link: '/student?results=1',
+              },
+            })
+            .catch(() => console.error('Notification failed'));
         results.push({ ...row, ...result });
       } catch (err) {
         results.push({

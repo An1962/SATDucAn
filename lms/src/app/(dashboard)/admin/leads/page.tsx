@@ -7,5 +7,6 @@ export default async function AdminLeadsPage() {
   if (!user) redirect('/login');
   if (user.role === 'student') redirect('/student');
 
+  if (user.role !== 'admin') redirect('/admin/classes');
   return <AdminLeadsClient />;
 }
