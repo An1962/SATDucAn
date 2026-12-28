@@ -321,16 +321,13 @@ export function reconcileContactsSmart(students: Row[], parents: Row[], preferLa
     }
 
     const email = p.email || inferred;
+    const phoneBelongsToOtherStudent = Boolean(
+      p.phone && emailsFromPhone && emailsFromPhone.size > 0 && (!email || !emailsFromPhone.has(email)),
+    );
     const identityConflict =
       (emailsFromPhone?.size || 0) > 1 ||
       !!(p.email && emailsFromPhone?.size === 1 && !emailsFromPhone.has(p.email)) ||
-      !!(
-        email &&
-        p.phone &&
-        byEmail.has(email) &&
-        byEmail.get(email)!.size > 0 &&
-        (!byEmail.get(email)!.has(p.phone) || byEmail.get(email)!.size > 1)
-      );
+      phoneBelongsToOtherStudent;
 
     if (identityConflict) identityConflicts++;
 

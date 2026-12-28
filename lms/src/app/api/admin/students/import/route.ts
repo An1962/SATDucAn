@@ -209,12 +209,28 @@ export async function POST(req: NextRequest) {
         continue;
       }
       let existingUser = matchContact(people, email, phone);
-      if (existingUser === 'conflict' && parents && phone) {
-        const phoneHits = people.filter(
-          (u) => u.role === 'student' && parseContact({ phone: u.phone }).phone === phone,
-        );
-        if (phoneHits.length === 1) {
-          existingUser = phoneHits[0];
+      if (existingUser === 'conflict' && parents) {
+        if (phone) {
+          const phoneHits = people.filter(
+            (u) => u.role === 'student' && parseContact({ phone: u.phone }).phone === phone,
+          );
+          if (phoneHits.length === 1) {
+            existingUser = phoneHits[0];
+          }
+        }
+        if (existingUser === 'conflict' && email) {
+          const emailHits = people.filter(
+            (u) => u.role === 'student' && u.email.toLowerCase() === email,
+          );
+          const phoneTakenByOther =
+            phone &&
+            people.some(
+              (u) =>
+                u.email.toLowerCase() !== email && parseContact({ phone: u.phone }).phone === phone,
+            );
+          if (emailHits.length === 1 && !phoneTakenByOther) {
+            existingUser = emailHits[0];
+          }
         }
       }
       if (typeof existingUser === 'string') {
