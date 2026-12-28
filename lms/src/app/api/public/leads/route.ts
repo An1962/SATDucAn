@@ -1,3 +1,5 @@
+import { after } from 'next/server';
+import { leadAlerts, notifyLead } from '@/lib/email/lead';
 import { parseLead } from '@/lib/workflow';
 import { prisma } from '@/lib/db';
 const buckets = new Map<string, number>();
@@ -19,6 +21,20 @@ export async function POST(req: Request) {
     return new Response(null, { status: 400 });
   const v = parseLead(await req.json().catch(() => null));
   if (!v) return Response.json({ error: 'invalid' }, { status: 400 });
-  await prisma.leadInquiry.create({ data: v });
+  await prisma.$transaction(async (tx) => {
+    await tx.leadInquiry.create({ data: v });
+    const admins = await tx.user.findMany({
+      where: { role: 'admin', isLocked: false },
+      select: { id: true },
+    });
+    if (admins.length) await tx.notification.createMany({ data: leadAlerts(v, admins) });
+  });
+  after(async () => {
+    try {
+      await notifyLead(v);
+    } catch {
+      console.warn('Lead mail could not be confirmed');
+    }
+  });
   return Response.json({ ok: true }, { status: 201 });
 }

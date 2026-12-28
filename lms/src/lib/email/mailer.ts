@@ -163,8 +163,7 @@ function describe(err: unknown) {
 function apiKey() {
   return process.env.E2E_DRY_RUN === '1' ? '' : process.env.BREVO_API_KEY?.trim() || '';
 }
-function sender() {
-  const raw = (process.env.BREVO_FROM || process.env.SMTP_FROM || '').trim();
+function sender(raw = process.env.BREVO_FROM?.trim() || process.env.SMTP_FROM?.trim() || '') {
   const address = raw.match(/^([^<>]*)<([^<>]+)>$/);
   const email = address?.[2]?.trim() || raw;
   if (!validMailbox(email)) return null;
@@ -192,18 +191,36 @@ async function brevo(key: string, letter?: { subject: string; recipientEmail: st
     if (response.ok) {
       if (!letter) return { status: 'ready', message: 'Đã xác thực Brevo API. Chưa gửi thư.' };
       const receipt = await response.json();
-      if (receipt?.messageId) return { status: 'sent', message: '' };
+      if (receipt?.messageId)
+        return { status: 'sent', message: 'Brevo HTTP ' + response.status + ' · Máy chủ đã chấp nhận thư.' };
       return { status: 'unknown', message: 'Chưa có mã thư. Kiểm tra nhật ký Brevo.' };
     }
     const code = response.status;
+    const detail = await response.json().catch(() => null);
+    const reason = [
+      'unauthorized',
+      'permission_denied',
+      'invalid_parameter',
+      'missing_parameter',
+      'not_enough_credits',
+      'invalid_sender',
+      'too_many_requests',
+      'invalid_request',
+      'account_under_validation',
+      'document_not_found',
+    ].includes(detail?.code)
+      ? ' · ' + detail.code
+      : '';
+    const prefix = 'Brevo HTTP ' + code + reason + ' · ';
     return {
       status: letter && (code >= 500 || code === 408) ? 'unknown' : 'failed',
       message:
-        code === 429
+        prefix +
+        (code === 429
           ? 'Brevo đã giới hạn số lượt gửi. Thử lại sau.'
           : code === 401 || code === 403
             ? 'Brevo từ chối API. Kiểm tra khóa và quyền IP.'
-            : 'Brevo trả mã ' + code + '. Kiểm tra nhật ký và địa chỉ gửi.',
+            : 'Kiểm tra nhật ký và địa chỉ gửi.'),
     };
   } catch {
     return {
@@ -216,7 +233,8 @@ async function brevo(key: string, letter?: { subject: string; recipientEmail: st
 function verificationError(err: unknown) {
   const e = err as { responseCode?: number; response?: string };
   const message = describe(err);
-  const code = e.responseCode && /^[45]\d\d$/.test(String(e.responseCode)) ? 'SMTP ' + e.responseCode + ' · ' : '';
+  const code =
+    e.responseCode && /^[45]\d\d$/.test(String(e.responseCode)) ? 'SMTP ' + e.responseCode + ' · ' : '';
   const ip = message.startsWith('Brevo từ chối IP')
     ? e.response?.match(/\b(?:\d{1,3}\.){3}\d{1,3}\b/g)?.find((value) => isIP(value) === 4)
     : undefined;
@@ -274,10 +292,10 @@ export async function sendParentReportEmail(params: {
     if (key) {
       const receipt = await brevo(key, { recipientEmail, subject, html });
       status = receipt.status;
-      errorMessage = receipt.message || undefined;
+      errorMessage = receipt.status === 'sent' ? undefined : receipt.message || undefined;
     } else if (smtp) {
       const result = await smtp.sendMail({
-        from: process.env.SMTP_FROM?.trim() || 'SAT Thu Khoa Duc An <noreply@satducan.vn>',
+        from: smtpFrom(),
         to: recipientEmail,
         subject,
         html,
@@ -296,4 +314,66 @@ export async function sendParentReportEmail(params: {
   }
   await prisma.emailLog.update({ where: { id }, data: { status, errorMessage, sentAt: new Date() } });
   return { status, errorMessage };
+}
+const smtpFrom = () => process.env.SMTP_FROM?.trim() || 'SAT Thu Khoa Duc An <noreply@satducan.vn>';
+export function mailStatus() {
+  const names = [
+    'BREVO_API_KEY',
+    'BREVO_FROM',
+    'SMTP_HOST',
+    'SMTP_PORT',
+    'SMTP_USER',
+    'SMTP_PASS',
+    'SMTP_FROM',
+    'ADMIN_NOTIFY_EMAIL',
+    'E2E_DRY_RUN',
+  ];
+  const configured = names.filter((n) =>
+    n === 'E2E_DRY_RUN' ? process.env.E2E_DRY_RUN === '1' : Boolean(process.env[n]?.trim()),
+  );
+  const missing = names.filter((n) => !configured.includes(n));
+  const key = apiKey();
+  const mode = key
+    ? 'brevo_api'
+    : process.env.E2E_DRY_RUN !== '1' &&
+        ['SMTP_HOST', 'SMTP_USER', 'SMTP_PASS'].every((n) => configured.includes(n))
+      ? 'smtp'
+      : 'dry_run';
+  const senderEmail = mode === 'dry_run' ? null : ((key ? sender() : sender(smtpFrom()))?.email ?? null);
+  const port = Number(process.env.SMTP_PORT || 587);
+  const issue =
+    mode === 'smtp' && (!Number.isInteger(port) || port < 1 || port > 65535)
+      ? 'SMTP_PORT không hợp lệ.'
+      : mode !== 'dry_run' && !senderEmail
+        ? 'Kiểm tra địa chỉ người gửi.'
+        : '';
+  return { mode, configured, missing, senderEmail, issue };
+}
+export function leadMailbox() {
+  const raw = process.env.ADMIN_NOTIFY_EMAIL?.trim() || process.env.SMTP_FROM?.trim() || '';
+  return sender(raw)?.email;
+}
+export async function sendNotice(recipientEmail: string, subject: string, lines: string[]) {
+  const { mode, issue } = mailStatus();
+  if (mode === 'dry_run') return { status: 'dry_run', message: 'Không gửi thư thật trong chế độ mô phỏng.' };
+  if (issue || !validMailbox(recipientEmail))
+    return { status: 'failed', message: issue || 'Địa chỉ nhận không hợp lệ.' };
+  const html = lines.map((line) => '<p>' + esc(line) + '</p>').join('');
+  if (mode === 'brevo_api') return brevo(apiKey(), { recipientEmail, subject, html });
+  const smtp = transport();
+  if (!smtp) return { status: 'dry_run', message: 'Chưa bật SMTP.' };
+  try {
+    const receipt = await smtp.sendMail({ from: smtpFrom(), to: recipientEmail, subject, html });
+    const code = /^[245]\d\d\b/.exec(receipt.response || '')?.[0];
+    return {
+      status: receipt.accepted.length ? 'sent' : 'failed',
+      message:
+        (code ? 'SMTP ' + code + ' · ' : '') +
+        (receipt.accepted.length ? 'Máy chủ đã chấp nhận thư.' : 'SMTP từ chối người nhận.'),
+    };
+  } catch (err) {
+    return { status: 'failed', message: verificationError(err) };
+  } finally {
+    smtp.close();
+  }
 }

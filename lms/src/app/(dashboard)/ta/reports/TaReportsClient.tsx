@@ -2,6 +2,7 @@
 
 import Link from 'next/link';
 import { useEffect, useState } from 'react';
+import { MailStatus } from '@/components/reports/MailStatus';
 import { EmailReportActions, labels } from '@/components/reports/EmailReportActions';
 
 interface ClassItem {
@@ -131,6 +132,7 @@ export function TaReportsClient() {
 
   return (
     <div className="space-y-6">
+      <MailStatus />
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div>
           <h1 className="text-2xl font-black text-slate-900">Báo cáo Phụ huynh</h1>

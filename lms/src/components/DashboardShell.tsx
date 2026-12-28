@@ -216,6 +216,7 @@ export function DashboardShell({ user, children }: { user: SessionUser; children
             </>
           ) : (
             <div className="flex items-center gap-2 shrink-0">
+              {user.role === 'admin' && <Bell />}
               <div className="text-right hidden sm:block">
                 <div className="text-xs font-bold leading-tight">{user.fullName}</div>
                 <div className="text-[10px] uppercase tracking-wider text-[#FFD700] font-bold">
