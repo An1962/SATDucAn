@@ -6,6 +6,34 @@ import { useEffect, useMemo, useState } from 'react';
 import { WatermarkOverlay } from '@/components/WatermarkOverlay';
 import { MathContent } from '@/components/MathContent';
 
+function mediaSource(url: string | null, video: boolean) {
+  if (!url) return '';
+  if (
+    !video &&
+    (/^\/api\/uploads\/[\w.-]+$/.test(url) ||
+      /^data:(application\/pdf|image\/(?:png|jpeg|gif|webp));base64,[A-Za-z0-9+/=]+$/.test(url))
+  )
+    return url;
+  try {
+    const parsed = new URL(url);
+    if (parsed.protocol !== 'https:' && parsed.protocol !== 'http:') return '';
+    const drive = parsed.hostname === 'drive.google.com' && parsed.pathname.match(/^\/file\/d\/([\w-]+)/);
+    if (drive) return 'https://drive.google.com/file/d/' + drive[1] + '/preview';
+    if (video) {
+      const host = parsed.hostname.replace(/^(?:www|m)\./, '');
+      const id =
+        host === 'youtu.be'
+          ? parsed.pathname.split('/')[1]
+          : host === 'youtube.com'
+            ? parsed.searchParams.get('v') || parsed.pathname.match(/^\/(?:shorts|embed)\/([\w-]+)/)?.[1]
+            : null;
+      if (id && /^[\w-]{11}$/.test(id)) return 'https://www.youtube-nocookie.com/embed/' + id;
+    }
+    return parsed.href;
+  } catch {
+    return '';
+  }
+}
 const TABS = [
   { key: 'all', label: 'Tất cả' },
   { key: 'diagnostic', label: 'Diagnostic' },
@@ -69,13 +97,27 @@ export function CourseDetailClient({ slug, watermarkText }: { slug: string; wate
   const [openSections, setOpenSections] = useState<Record<string, boolean>>({});
   const [activeLesson, setActiveLesson] = useState<Lesson | null>(null);
 
+  const [notice, setNotice] = useState('Đang tải khóa học…');
   useEffect(() => {
+    let live = true;
     fetch('/api/student/courses')
-      .then((r) => r.json())
+      .then((r) => {
+        if (r.status === 401) location.assign('/login');
+        if (!r.ok) throw Error();
+        return r.json();
+      })
       .then((data) => {
+        if (!live) return;
         const found = (data.courses || []).find((c: CourseDetail) => c.slug === slug);
+        if (!found) setNotice('Khóa học không có sẵn hoặc bạn chưa ghi danh.');
         setCourse(found || null);
-        setAttempts(data.attempts || []);
+        const lessons: Lesson[] = found?.sections.flatMap((s: Section) => s.lessons) ?? [];
+        const ids = new Set(lessons.map((l) => l.assignmentId).filter(Boolean));
+        setAttempts((data.attempts || []).filter((a: AttemptSummary) => ids.has(a.assignmentId)));
+        const requested = new URLSearchParams(location.search).get('lesson');
+        const lesson = lessons.find((l) => l.id === requested);
+        setActiveLesson(lesson ?? null);
+        if (lesson) requestAnimationFrame(() => document.getElementById('lesson-player')?.scrollIntoView());
         if (found?.sections) {
           const initOpen: Record<string, boolean> = {};
           found.sections.forEach((s: Section) => {
@@ -83,7 +125,13 @@ export function CourseDetailClient({ slug, watermarkText }: { slug: string; wate
           });
           setOpenSections(initOpen);
         }
+      })
+      .catch(() => {
+        if (live) setNotice('Không tải được khóa học. Vui lòng tải lại trang.');
       });
+    return () => {
+      live = false;
+    };
   }, [slug]);
 
   const completedAssignmentIds = useMemo(() => {
@@ -114,7 +162,7 @@ export function CourseDetailClient({ slug, watermarkText }: { slug: string; wate
   }, [course, activeTab, searchQuery]);
 
   const progressStats = useMemo(() => {
-    const totalLessons = allLessons.length;
+    const totalLessons = allLessons.filter((l) => l.assignmentId).length;
     const completedLessons = allLessons.filter(
       (l) => l.assignmentId && completedAssignmentIds.has(l.assignmentId),
     ).length;
@@ -135,7 +183,10 @@ export function CourseDetailClient({ slug, watermarkText }: { slug: string; wate
   if (!course) {
     return (
       <div className="p-8 bg-white rounded-xl border border-slate-200 text-center text-slate-500 text-sm">
-        Đang tải khóa học hoặc bạn chưa ghi danh khóa này...
+        {notice}{' '}
+        <Link className="quiet" href="/student/courses">
+          Danh sách khóa học
+        </Link>
       </div>
     );
   }
@@ -144,6 +195,16 @@ export function CourseDetailClient({ slug, watermarkText }: { slug: string; wate
     ? attempts.filter((a) => a.assignmentId === activeLesson.assignmentId)
     : [];
   const latestLessonAttempt = lessonAttempts[0];
+  const source = mediaSource(activeLesson?.contentUrl ?? null, activeLesson?.lessonType === 'video_embed');
+  const imageFile = /^data:image|\.(?:png|jpe?g|webp|gif|svg)(?:[?#]|$)/i.test(source);
+  function openLesson(item: Lesson | null) {
+    const url = new URL(location.href);
+    if (item) url.searchParams.set('lesson', item.id);
+    else url.searchParams.delete('lesson');
+    window.history.replaceState(null, '', url);
+    setActiveLesson(item);
+    requestAnimationFrame(() => document.getElementById('lesson-player')?.scrollIntoView({ block: 'start' }));
+  }
 
   return (
     <div className="space-y-5">
@@ -180,14 +241,14 @@ export function CourseDetailClient({ slug, watermarkText }: { slug: string; wate
               <div>
                 <button
                   type="button"
-                  onClick={() => setActiveLesson(null)}
+                  onClick={() => openLesson(null)}
                   className="text-left font-black text-sm text-[#003366] hover:underline cursor-pointer"
                 >
                   {course.title}
                 </button>
                 <div className="mt-2">
                   <div className="flex items-center justify-between text-[11px] font-bold text-slate-600 mb-1">
-                    <span>Tiến độ hoàn thành</span>
+                    <span>Bài đã nộp</span>
                     <span>{progressStats.pct}%</span>
                   </div>
                   <div className="w-full h-2 rounded-full bg-slate-200 overflow-hidden">
@@ -254,7 +315,7 @@ export function CourseDetailClient({ slug, watermarkText }: { slug: string; wate
                                 key={l.id}
                                 type="button"
                                 onClick={() => {
-                                  setActiveLesson(l);
+                                  openLesson(l);
                                 }}
                                 className={`w-full text-left px-2.5 py-2 rounded-lg text-xs flex items-start gap-2 transition cursor-pointer ${
                                   isSelected
@@ -288,14 +349,14 @@ export function CourseDetailClient({ slug, watermarkText }: { slug: string; wate
         </aside>
 
         {/* Main Content Area */}
-        <section className="flex-1 min-w-0 w-full space-y-4">
+        <section id="lesson-player" className="scroll-mt-20 flex-1 min-w-0 w-full space-y-4">
           {/* Top Bar with Prev/Next & whitespace-nowrap */}
           <div className="bg-white px-4 py-3 rounded-xl border border-slate-200 shadow-sm flex flex-wrap items-center justify-between gap-3">
-            <div className="min-w-0 flex-1">
+            <div className="min-w-0 basis-full sm:flex-1">
               <div className="text-[11px] font-bold uppercase text-slate-400">
                 {activeLesson ? `Bài học (${activeIdx + 1}/${allLessons.length})` : 'Tổng quan khóa học'}
               </div>
-              <h1 className="font-black text-base sm:text-lg text-slate-900 truncate">
+              <h1 className="font-black text-base sm:text-lg text-slate-900 break-words">
                 {activeLesson ? activeLesson.title : course.title}
               </h1>
             </div>
@@ -306,7 +367,7 @@ export function CourseDetailClient({ slug, watermarkText }: { slug: string; wate
                   <button
                     type="button"
                     disabled={!prevLesson}
-                    onClick={() => prevLesson && setActiveLesson(prevLesson)}
+                    onClick={() => prevLesson && openLesson(prevLesson)}
                     className="px-3 py-1.5 rounded-lg border border-slate-300 bg-white hover:bg-slate-100 text-xs font-bold text-slate-700 whitespace-nowrap disabled:opacity-40 cursor-pointer"
                   >
                     ← Bài trước
@@ -314,7 +375,7 @@ export function CourseDetailClient({ slug, watermarkText }: { slug: string; wate
                   <button
                     type="button"
                     disabled={!nextLesson}
-                    onClick={() => nextLesson && setActiveLesson(nextLesson)}
+                    onClick={() => nextLesson && openLesson(nextLesson)}
                     className="px-3 py-1.5 rounded-lg bg-[#003366] hover:bg-[#004488] text-[#FFD700] text-xs font-bold whitespace-nowrap disabled:opacity-40 cursor-pointer"
                   >
                     Bài sau →
@@ -324,7 +385,7 @@ export function CourseDetailClient({ slug, watermarkText }: { slug: string; wate
               {!activeLesson && allLessons.length > 0 && (
                 <button
                   type="button"
-                  onClick={() => setActiveLesson(allLessons[0])}
+                  onClick={() => openLesson(allLessons[0])}
                   className="px-4 py-2 rounded-lg bg-[#003366] text-[#FFD700] text-xs font-black whitespace-nowrap cursor-pointer"
                 >
                   Bắt đầu bài đầu tiên →
@@ -346,7 +407,7 @@ export function CourseDetailClient({ slug, watermarkText }: { slug: string; wate
                   <div className="text-2xl font-black text-emerald-600 mt-1">{progressStats.hwDone}</div>
                 </div>
                 <div className="bg-white p-4 rounded-xl border border-slate-200 shadow-sm">
-                  <div className="text-xs font-bold text-slate-500">Tiến độ hoàn thành</div>
+                  <div className="text-xs font-bold text-slate-500">Bài đã nộp</div>
                   <div className="text-2xl font-black text-amber-600 mt-1">{progressStats.pct}%</div>
                 </div>
               </div>
@@ -386,10 +447,14 @@ export function CourseDetailClient({ slug, watermarkText }: { slug: string; wate
                             <td className="py-2.5 text-right">
                               {a.taskType === 'webtest' && (
                                 <Link
-                                  href={`/exam/${a.assignmentId}`}
+                                  href={
+                                    '/exam/' +
+                                    a.assignmentId +
+                                    (a.status === 'in_progress' ? '' : '?reviewAttemptId=' + a.id)
+                                  }
                                   className="text-blue-700 font-bold hover:underline"
                                 >
-                                  Làm / Xem lại
+                                  {a.status === 'in_progress' ? 'Làm tiếp' : 'Xem lại'}
                                 </Link>
                               )}
                             </td>
@@ -405,38 +470,56 @@ export function CourseDetailClient({ slug, watermarkText }: { slug: string; wate
             <div className="space-y-4">
               {activeLesson.lessonType === 'video_embed' && (
                 <div className="bg-white p-4 rounded-xl border border-slate-200 shadow-sm">
-                  <div className="aspect-video rounded-xl overflow-hidden bg-black">
-                    <iframe
-                      src={activeLesson.contentUrl || 'https://www.youtube.com/embed/dQw4w9WgXcQ'}
-                      title={activeLesson.title}
-                      className="w-full h-full border-0"
-                      allowFullScreen
-                    />
-                  </div>
+                  {source ? (
+                    <>
+                      <div className="aspect-video rounded-xl overflow-hidden bg-black">
+                        <iframe
+                          src={source}
+                          title={activeLesson.title}
+                          className="w-full h-full border-0"
+                          allowFullScreen
+                        />
+                      </div>
+                      <a
+                        className="quiet mt-2"
+                        href={activeLesson.contentUrl!}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                      >
+                        Mở video riêng ↗
+                      </a>
+                    </>
+                  ) : (
+                    <p>Video chưa có sẵn. Hãy chọn bài tiếp theo hoặc liên hệ trợ giảng.</p>
+                  )}
                 </div>
               )}
-
               {activeLesson.lessonType === 'document_pdf' && (
-                <div className="relative rounded-xl border border-slate-300 bg-white p-6 min-h-[360px] overflow-hidden shadow-sm">
-                  <WatermarkOverlay text={watermarkText} />
-                  <div className="relative z-10 space-y-3 text-sm text-slate-700">
-                    <p className="font-bold text-[#003366]">
-                      Tài liệu bảo mật (Watermark học viên &amp; hỗ trợ KaTeX)
-                    </p>
-                    <MathContent
-                      html={`<p>Tài liệu: <code>${activeLesson.contentUrl || 'sat-handbook.pdf'}</code>. Ví dụ công thức chuẩn KaTeX: $$x = \\frac{-b \\pm \\sqrt{b^2 - 4ac}}{2a}$$</p>`}
-                    />
-                    {activeLesson.contentUrl?.startsWith('http') && (
-                      <iframe
-                        src={activeLesson.contentUrl}
-                        title={activeLesson.title}
-                        className="w-full h-[420px] border border-slate-200 rounded-lg mt-2"
-                      />
-                    )}
-                  </div>
+                <div className="relative rounded-xl border border-slate-300 bg-white p-4 overflow-hidden shadow-sm">
+                  {!source ? (
+                    <p>Tài liệu chưa có sẵn. Hãy chọn bài tiếp theo hoặc liên hệ trợ giảng.</p>
+                  ) : (
+                    <>
+                      <WatermarkOverlay text={watermarkText} />
+                      {imageFile ? (
+                        <MathContent
+                          html={
+                            '<img alt="Tài liệu bài học" src="' +
+                            source.replaceAll('&', '&amp;').replaceAll('"', '&quot;') +
+                            '"/>'
+                          }
+                        />
+                      ) : (
+                        <iframe
+                          src={source}
+                          title={activeLesson.title}
+                          className="w-full h-[65vh] border border-slate-200 rounded-lg"
+                        />
+                      )}
+                    </>
+                  )}
                 </div>
               )}
-
               {activeLesson.lessonType === 'webtest_exam' && (
                 <div className="space-y-3">
                   {/* Pre-exam 3-card SATFelis parity */}
@@ -452,30 +535,38 @@ export function CourseDetailClient({ slug, watermarkText }: { slug: string; wate
                     <div>
                       <div className="text-xs font-bold uppercase text-slate-400">Bài kiểm tra</div>
                       <div className="font-bold text-slate-900 mt-0.5">{activeLesson.title}</div>
-                      <div className="text-xs text-slate-500 mt-1">
-                        Thực hiện: Nhiều lần · Lưu tiến độ tự động
-                      </div>
+                      <div className="text-xs text-slate-500 mt-1">Lưu tiến độ tự động</div>
                     </div>
                     <Link
-                      href={activeLesson.assignmentId ? `/exam/${activeLesson.assignmentId}` : '/student'}
+                      href={
+                        activeLesson.assignmentId
+                          ? latestLessonAttempt && latestLessonAttempt.status !== 'in_progress'
+                            ? '/student?task=' + activeLesson.assignmentId
+                            : '/exam/' + activeLesson.assignmentId
+                          : '/student'
+                      }
                       className="px-6 py-2.5 rounded-lg bg-[#003366] hover:bg-[#004488] text-[#FFD700] font-black text-sm whitespace-nowrap"
                     >
                       {latestLessonAttempt?.status === 'in_progress'
                         ? 'Làm tiếp bài kiểm tra →'
-                        : 'Bắt đầu làm →'}
+                        : latestLessonAttempt
+                          ? 'Kết quả và lượt làm →'
+                          : 'Bắt đầu làm →'}
                     </Link>
                   </div>
 
                   <div className="bg-white p-5 rounded-xl border border-slate-200 shadow-sm">
                     <div className="text-xs font-bold uppercase text-slate-400 mb-1">Kết quả gần nhất</div>
-                    {latestLessonAttempt ? (
+                    {latestLessonAttempt && latestLessonAttempt.status !== 'in_progress' ? (
                       <div className="text-sm font-bold text-[#003366]">
                         {latestLessonAttempt.totalScore != null
                           ? `Điểm quy đổi: ${latestLessonAttempt.totalScore}/800 (${latestLessonAttempt.rawCorrect}/${latestLessonAttempt.rawTotal} đúng)`
                           : `${latestLessonAttempt.rawCorrect}/${latestLessonAttempt.rawTotal} câu đúng`}
                       </div>
                     ) : (
-                      <div className="text-xs text-slate-500">Chưa có lượt làm bài nào.</div>
+                      <div className="text-xs text-slate-500">
+                        {latestLessonAttempt ? 'Bạn đang làm bài.' : 'Chưa có lượt làm bài nào.'}
+                      </div>
                     )}
                   </div>
                 </div>
@@ -483,11 +574,25 @@ export function CourseDetailClient({ slug, watermarkText }: { slug: string; wate
 
               {activeLesson.lessonType === 'manual_submission' &&
                 (activeLesson.assignmentId ? (
-                  <SubmitTask
-                    key={activeLesson.id}
-                    id={activeLesson.assignmentId}
-                    done={() => window.location.reload()}
-                  />
+                  <>
+                    {latestLessonAttempt && (
+                      <p className="font-semibold text-[#003366]">
+                        {latestLessonAttempt.status === 'missing'
+                          ? 'Chưa nộp'
+                          : latestLessonAttempt.manualScore != null
+                            ? 'Đã chấm · ' + latestLessonAttempt.manualScore + '/10'
+                            : 'Đã nộp · Chờ chấm'}{' '}
+                        <Link className="quiet" href={'/student?task=' + activeLesson.assignmentId}>
+                          Lịch sử và nhận xét
+                        </Link>
+                      </p>
+                    )}
+                    <SubmitTask
+                      key={activeLesson.id}
+                      id={activeLesson.assignmentId}
+                      done={() => window.location.reload()}
+                    />
+                  </>
                 ) : (
                   <p>Bài chưa mở nhận bài nộp.</p>
                 ))}

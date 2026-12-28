@@ -29,8 +29,18 @@ export async function GET(req: NextRequest) {
     : {};
 
   const access = user.role === 'student' ? await catalog(user.id) : null;
+  const library =
+    access && !classIdFilter && req.nextUrl.searchParams.has('library')
+      ? await standalone(user.id, undefined, access)
+      : [];
+  const ids = library.map((e) => 'practice-' + e.id);
   const assignments = await prisma.assignment.findMany({
-    where: access ? { ...access.filter, ...(classIdFilter ? { classId: classIdFilter } : {}) } : whereClause,
+    where:
+      access && ids.length
+        ? { OR: [access.filter, { id: { in: ids } }] }
+        : access
+          ? { ...access.filter, ...(classIdFilter ? { classId: classIdFilter } : {}) }
+          : whereClause,
     include: {
       class: { select: { id: true, name: true } },
       exam: {
@@ -41,6 +51,7 @@ export async function GET(req: NextRequest) {
           modules: {
             select: {
               id: true,
+              moduleIndex: true,
               timeLimitMin: true,
               _count: { select: { questions: { where: { isArchived: false } } } },
             },
@@ -56,6 +67,7 @@ export async function GET(req: NextRequest) {
                 status: true,
                 startedAt: true,
                 submittedAt: true,
+                elapsedSec: true,
                 manualScore: true,
                 totalScore: true,
                 rawCorrect: true,
@@ -89,23 +101,25 @@ export async function GET(req: NextRequest) {
   });
 
   if (access) {
-    const rows = assignments.map((a) => {
-      const task = access.tasks.find((t) => t.assignmentId === a.id);
-      const course = access.lessons.find((l) => l.assignmentId === a.id)?.section.course.title;
-      const now = new Date();
-      return {
-        ...a,
-        dueAt: task?.deadline ?? a.dueAt,
-        class: { ...a.class, name: course || a.class.name },
-        locked:
-          a.openAt > now
-            ? 'Chưa đến giờ mở'
-            : (a.closeAt && a.closeAt <= now) || (task?.lockAfter && task.deadline <= now)
-              ? 'Đã khóa sau hạn'
-              : '',
-        assigned: !!task || !course,
-      };
-    });
+    const rows = assignments
+      .filter((a) => !a.id.startsWith('practice-'))
+      .map((a) => {
+        const task = access.tasks.find((t) => t.assignmentId === a.id);
+        const course = access.lessons.find((l) => l.assignmentId === a.id)?.section.course.title;
+        const now = new Date();
+        return {
+          ...a,
+          dueAt: task?.deadline ?? a.dueAt,
+          class: { ...a.class, name: a.createdBy === user.id ? 'Ôn lỗi sai' : course || a.class.name },
+          locked:
+            a.openAt > now
+              ? 'Chưa đến giờ mở'
+              : (a.closeAt && a.closeAt <= now) || (task?.lockAfter && task.deadline <= now)
+                ? 'Đã khóa sau hạn'
+                : '',
+          assigned: a.createdBy !== user.id && (!!task || !course),
+        };
+      });
     if (req.nextUrl.searchParams.has('reminders'))
       return NextResponse.json({
         assignments: rows
@@ -118,13 +132,25 @@ export async function GET(req: NextRequest) {
             attempts: attempts.map((t) => ({ status: t.status })),
           })),
       });
-    const practice = req.nextUrl.searchParams.has('library')
-      ? (await standalone(user.id)).map(({ id, title, section }) => ({
-          id: 'practice-' + id,
-          title,
-          section,
-        }))
-      : [];
+    const past = new Map(assignments.map((a) => [a.id, a]));
+    const practice = library.map(({ id, title, section, modules }) => {
+      const key = 'practice-' + id;
+      const row = past.get(key);
+      return {
+        id: key,
+        title,
+        section,
+        exam: { id, title, section, modules },
+        attempts: row?.attempts ?? [],
+        maxAttempts: row?.maxAttempts ?? 10000,
+        taskType: 'webtest',
+        assigned: false,
+        class: { id: 'course-library', name: 'Đề tự luyện' },
+        locked: '',
+        dueAt: null,
+        instructions: null,
+      };
+    });
     return NextResponse.json({ assignments: rows, practice });
   }
   return NextResponse.json({

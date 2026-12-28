@@ -52,7 +52,9 @@ export function ErrorLogsClient() {
   const [search, setSearch] = useState('');
   const [sectionFilter, setSectionFilter] = useState<'all' | 'math' | 'rw'>('all');
   const [skillFilter, setSkillFilter] = useState('');
-  const [statusFilter, setStatusFilter] = useState<'all' | 'unresolved' | 'due' | 'starred' | 'resolved'>('all');
+  const [statusFilter, setStatusFilter] = useState<'all' | 'unresolved' | 'due' | 'starred' | 'resolved'>(
+    'all',
+  );
 
   // Interactive per-card state
   const [retryDrafts, setRetryDrafts] = useState<Record<string, string>>({});
@@ -65,11 +67,25 @@ export function ErrorLogsClient() {
   const [flashRevealed, setFlashRevealed] = useState(false);
   const [statusMsg, setStatusMsg] = useState('');
 
+  const [creating, setCreating] = useState(false);
+  async function updateReview(url: string, options: RequestInit) {
+    try {
+      const res = await fetch(url, options);
+      if (res.ok) return true;
+    } catch {}
+    setStatusMsg('Chưa lưu được. Kiểm tra kết nối và thử lại.');
+    return false;
+  }
   async function loadLogs() {
     setLoading(true);
     try {
       const res = await fetch('/api/error-logs');
-      if (res.ok) {
+      if (res.status === 401) {
+        location.assign('/login');
+        return;
+      }
+      if (!res.ok) throw Error();
+      {
         const data = await res.json();
         const items: ErrorLogItem[] = data.logs || [];
         setLogs(items);
@@ -82,6 +98,8 @@ export function ErrorLogsClient() {
           return next;
         });
       }
+    } catch {
+      setStatusMsg('Không tải được kho lỗi sai. Hãy tải lại trang.');
     } finally {
       setLoading(false);
     }
@@ -127,16 +145,14 @@ export function ErrorLogsClient() {
   }, [logs, search, sectionFilter, skillFilter, statusFilter, nowMs]);
 
   async function handleReviewGrade(id: string, grade: 'again' | 'hard' | 'good' | 'easy') {
-    const res = await fetch(`/api/error-logs/${id}/review`, {
+    const res = await updateReview(`/api/error-logs/${id}/review`, {
       method: 'PATCH',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ grade }),
     });
-    if (res.ok) {
+    if (res) {
       setStatusMsg(
-        grade === 'easy'
-          ? 'Đã đánh dấu nắm vững câu này!'
-          : 'Đã cập nhật lịch ôn tập SM-2 cho câu hỏi.',
+        grade === 'easy' ? 'Đã đánh dấu nắm vững câu này!' : 'Đã cập nhật lịch ôn tập SM-2 cho câu hỏi.',
       );
       if (flashIndex != null) {
         setFlashRevealed(false);
@@ -149,24 +165,26 @@ export function ErrorLogsClient() {
 
   async function handleSaveNote(id: string) {
     const userNote = noteDrafts[id] ?? '';
-    const res = await fetch(`/api/error-logs/${id}/review`, {
+    const res = await updateReview(`/api/error-logs/${id}/review`, {
       method: 'PATCH',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ userNote }),
     });
-    if (res.ok) {
+    if (res) {
       setStatusMsg('Đã lưu ghi chú lỗi sai.');
       loadLogs();
     }
   }
 
   async function handleToggleStar(item: ErrorLogItem) {
-    await fetch(`/api/error-logs/${item.id}/review`, {
-      method: 'PATCH',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ starred: !item.starred }),
-    });
-    loadLogs();
+    if (
+      await updateReview(`/api/error-logs/${item.id}/review`, {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ starred: !item.starred }),
+      })
+    )
+      loadLogs();
   }
 
   function handleCheckRetry(item: ErrorLogItem) {
@@ -184,18 +202,29 @@ export function ErrorLogsClient() {
   }
 
   async function handleCreatePracticeSet() {
-    if (!filteredLogs.length) return;
-    setStatusMsg('Đang tạo đề luyện lại từ các câu sai đang lọc...');
-    const res = await fetch('/api/error-logs/practice-set', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ errorLogIds: filteredLogs.map((l) => l.id) }),
-    });
-    const data = await res.json();
-    if (res.ok && data.assignmentId) {
-      router.push(`/exam/${data.assignmentId}`);
-    } else {
-      setStatusMsg(data.error || 'Không thể tạo đề ôn.');
+    if (!filteredLogs.length || creating) return;
+    if (new Set(filteredLogs.map((l) => l.question.module?.section)).size > 1) {
+      setStatusMsg('Chọn một phần thi Math hoặc Reading & Writing trước khi tạo đề ôn.');
+      return;
+    }
+    setCreating(true);
+    try {
+      setStatusMsg('Đang tạo đề luyện lại từ các câu sai đang lọc...');
+      const res = await fetch('/api/error-logs/practice-set', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ errorLogIds: filteredLogs.map((l) => l.id) }),
+      });
+      const data = await res.json();
+      if (res.ok && data.assignmentId) {
+        router.push(`/exam/${data.assignmentId}`);
+      } else {
+        setStatusMsg(data.error || 'Không thể tạo đề ôn.');
+      }
+    } catch {
+      setStatusMsg('Không tạo được đề ôn. Hãy thử lại.');
+    } finally {
+      setCreating(false);
     }
   }
 
@@ -209,7 +238,8 @@ export function ErrorLogsClient() {
         <div>
           <h1 className="text-2xl font-black text-slate-900">Kho Lỗi Sai &amp; Ôn Tập Thông Minh</h1>
           <p className="text-sm text-slate-500">
-            Xem đầy đủ đề bài + đáp án, làm lại trực tiếp từng câu sai, xem lời giải chi tiết và tạo đề luyện tập.
+            Xem đầy đủ đề bài + đáp án, làm lại trực tiếp từng câu sai, xem lời giải chi tiết và tạo đề luyện
+            tập.
           </p>
         </div>
 
@@ -226,10 +256,13 @@ export function ErrorLogsClient() {
                 Ôn Flashcard ({filteredLogs.length})
               </button>
               <button
+                disabled={creating}
                 onClick={handleCreatePracticeSet}
                 className="px-4 py-2 rounded-lg bg-[#003366] hover:bg-[#004488] text-white font-bold text-sm cursor-pointer"
               >
-                Tạo đề luyện lại ({filteredLogs.length} câu)
+                {creating
+                  ? 'Đang tạo đề…'
+                  : 'Tạo đề luyện lại (' + Math.min(filteredLogs.length, 30) + ' câu)'}
               </button>
             </>
           )}
@@ -331,10 +364,17 @@ export function ErrorLogsClient() {
 
           <div
             className="p-5 rounded-xl bg-slate-50 border border-slate-200 space-y-3"
-            style={{ fontFamily: '"Minion Pro", "Crimson Pro", Georgia, serif', fontSize: '1.1rem', lineHeight: 1.6 }}
+            style={{
+              fontFamily: '"Minion Pro", "Crimson Pro", Georgia, serif',
+              fontSize: '1.1rem',
+              lineHeight: 1.6,
+            }}
           >
             {activeFlash.question.stimulusHtml && (
-              <MathContent className="text-slate-800 border-b border-slate-200 pb-3" html={activeFlash.question.stimulusHtml} />
+              <MathContent
+                className="text-slate-800 border-b border-slate-200 pb-3"
+                html={activeFlash.question.stimulusHtml}
+              />
             )}
             <MathContent className="font-semibold text-slate-900" html={activeFlash.question.stemHtml} />
             {activeFlash.question.type === 'mcq' && (
@@ -421,7 +461,8 @@ export function ErrorLogsClient() {
         </div>
       ) : filteredLogs.length === 0 ? (
         <div className="p-8 bg-white rounded-xl border border-slate-200 text-center text-slate-500 text-sm">
-          Không có câu lỗi sai nào khớp bộ lọc. Khi bạn làm sai câu nào trong bài thi, hệ thống sẽ tự động lưu đầy đủ đề và lời giải tại đây!
+          Không có câu lỗi sai nào khớp bộ lọc. Khi bạn làm sai câu nào trong bài thi, hệ thống sẽ tự động lưu
+          đầy đủ đề và lời giải tại đây!
         </div>
       ) : (
         <div className="space-y-5">
@@ -449,9 +490,7 @@ export function ErrorLogsClient() {
                       </span>
                     )}
                     {item.question.module?.exam?.title && (
-                      <span className="font-semibold text-slate-700">
-                        {item.question.module.exam.title}
-                      </span>
+                      <span className="font-semibold text-slate-700">{item.question.module.exam.title}</span>
                     )}
                     <span className="px-2 py-0.5 rounded bg-amber-100 text-amber-900 font-semibold">
                       {item.question.skill || 'General'}
@@ -474,7 +513,8 @@ export function ErrorLogsClient() {
 
                   <div className="flex items-center gap-3 text-xs">
                     <span className="text-slate-500">
-                      Sai cũ: <b className="text-red-600">{item.userAnswer || 'Bỏ trống'}</b> · Stage {item.stage}
+                      Sai cũ: <b className="text-red-600">{item.userAnswer || 'Bỏ trống'}</b> · Stage{' '}
+                      {item.stage}
                     </span>
                     <button
                       onClick={() => handleToggleStar(item)}
@@ -492,7 +532,11 @@ export function ErrorLogsClient() {
                 <div className="p-5 space-y-4">
                   <div
                     className="space-y-3 text-slate-900"
-                    style={{ fontFamily: '"Minion Pro", "Crimson Pro", Georgia, serif', fontSize: '1.12rem', lineHeight: 1.62 }}
+                    style={{
+                      fontFamily: '"Minion Pro", "Crimson Pro", Georgia, serif',
+                      fontSize: '1.12rem',
+                      lineHeight: 1.62,
+                    }}
                   >
                     {item.question.stimulusHtml && (
                       <MathContent
@@ -529,7 +573,10 @@ export function ErrorLogsClient() {
                               setRetryResults((prev) => ({ ...prev, [item.id]: null }));
                             }}
                             className={`text-left p-3 rounded-xl border transition flex items-start gap-2.5 cursor-pointer ${boxCls}`}
-                            style={{ fontFamily: '"Minion Pro", "Crimson Pro", Georgia, serif', fontSize: '1.05rem' }}
+                            style={{
+                              fontFamily: '"Minion Pro", "Crimson Pro", Georgia, serif',
+                              fontSize: '1.05rem',
+                            }}
                           >
                             <span className="font-sans font-bold text-xs w-6 h-6 rounded-full border border-slate-400 flex items-center justify-center shrink-0 mt-0.5 bg-white">
                               {k}
@@ -565,9 +612,7 @@ export function ErrorLogsClient() {
                     </button>
                     <button
                       type="button"
-                      onClick={() =>
-                        setRevealedIds((prev) => ({ ...prev, [item.id]: !prev[item.id] }))
-                      }
+                      onClick={() => setRevealedIds((prev) => ({ ...prev, [item.id]: !prev[item.id] }))}
                       className="px-4 py-2 rounded-lg border border-slate-300 bg-white hover:bg-slate-50 text-slate-700 text-xs font-bold cursor-pointer"
                     >
                       {isRevealed ? 'Ẩn đáp án & Lời giải' : 'Xem đáp án & Lời giải chi tiết'}
@@ -589,23 +634,35 @@ export function ErrorLogsClient() {
                     <div className="p-4 rounded-xl bg-emerald-50/70 border border-emerald-200 space-y-3">
                       <div className="flex flex-wrap items-center gap-3 text-xs font-bold">
                         <span className="text-emerald-800">
-                          Đáp án đúng: <code className="px-2 py-0.5 rounded bg-emerald-100">{item.question.correctAnswer}</code>
+                          Đáp án đúng:{' '}
+                          <code className="px-2 py-0.5 rounded bg-emerald-100">
+                            {item.question.correctAnswer}
+                          </code>
                         </span>
                         <span className="text-red-700">
-                          Lần thi trước chọn: <code className="px-2 py-0.5 rounded bg-red-100">{item.userAnswer || 'Bỏ trống'}</code>
+                          Lần thi trước chọn:{' '}
+                          <code className="px-2 py-0.5 rounded bg-red-100">
+                            {item.userAnswer || 'Bỏ trống'}
+                          </code>
                         </span>
                       </div>
 
                       {item.question.explPassageHtml && (
                         <div className="p-3 rounded-lg bg-amber-50 border border-amber-200 text-sm">
-                          <div className="text-[11px] font-bold uppercase text-amber-800 mb-1">Phân tích dữ kiện</div>
+                          <div className="text-[11px] font-bold uppercase text-amber-800 mb-1">
+                            Phân tích dữ kiện
+                          </div>
                           <MathContent html={item.question.explPassageHtml} />
                         </div>
                       )}
 
                       <div
                         className="text-slate-800"
-                        style={{ fontFamily: '"Minion Pro", "Crimson Pro", Georgia, serif', fontSize: '1.05rem', lineHeight: 1.6 }}
+                        style={{
+                          fontFamily: '"Minion Pro", "Crimson Pro", Georgia, serif',
+                          fontSize: '1.05rem',
+                          lineHeight: 1.6,
+                        }}
                       >
                         <div className="font-sans text-[11px] font-bold uppercase text-emerald-800 mb-1">
                           Lời giải chi tiết
@@ -653,9 +710,7 @@ export function ErrorLogsClient() {
                   <div className="flex items-center gap-2 pt-2 border-t border-slate-100">
                     <input
                       value={noteDrafts[item.id] ?? ''}
-                      onChange={(e) =>
-                        setNoteDrafts((prev) => ({ ...prev, [item.id]: e.target.value }))
-                      }
+                      onChange={(e) => setNoteDrafts((prev) => ({ ...prev, [item.id]: e.target.value }))}
                       placeholder="Ghi chú lý do sai / công thức cần nhớ (nhấn Enter để lưu)..."
                       onKeyDown={(e) => {
                         if (e.key === 'Enter') handleSaveNote(item.id);

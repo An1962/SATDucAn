@@ -168,6 +168,15 @@ test.describe('SAT Duc An LMS — Core E2E Flows', () => {
     await page.goto('/student/courses/sat-mastery-1500');
     await expect(page.locator('h1')).toContainText('SAT Mastery 1500+');
     await expect(page.getByText('Đội ngũ Giảng viên & Tác giả 1600 SAT')).toBeVisible();
+    await page.setViewportSize({ width: 375, height: 812 });
+    await page.getByRole('button', { name: /Bắt đầu bài đầu tiên/ }).click();
+    await expect(page).toHaveURL(/lesson=/);
+    const heading = page.locator('#lesson-player h1');
+    await expect(heading).toBeInViewport();
+    const title = await heading.innerText();
+    await page.reload();
+    await expect(heading).toHaveText(title);
+    expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
   });
 
   test('Public Parent Report: Generate & open shareable link without login', async ({ page, context }) => {
@@ -299,6 +308,30 @@ test('Published standalone exam opens for student, supports reports and hides an
       (await (await student.request.get('/api/issues')).json()).find((r: { id: string }) => r.id === issue.id)
         .response,
     ).toBe('QA reply');
+    await student.setViewportSize({ width: 375, height: 812 });
+    await student.goto('/student');
+    await expect(
+      student.getByRole('navigation', { name: 'Học tập' }).getByRole('link', { name: 'Bài tập' }),
+    ).toHaveAttribute('aria-current', 'page');
+    const search = student.getByRole('searchbox', { name: 'Tìm bài' });
+    await search.fill('no-result-' + Date.now());
+    await student.getByRole('button', { name: 'Hiện tất cả bài' }).click();
+    await student.getByRole('button', { name: /^Đã nộp/ }).click();
+    await search.fill(title);
+    const card = student.getByRole('article').filter({ hasText: title });
+    await expect(card).toContainText('2/2 câu đúng');
+    expect(await student.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
+    let startedAgain = false;
+    student.on('request', (r) => {
+      if (r.url().endsWith('/api/attempts') && r.method() === 'POST') startedAgain = true;
+    });
+    const review = student.waitForResponse(
+      (r) => r.url().endsWith('/api/attempts/' + attempt.id) && r.request().method() === 'GET',
+    );
+    await card.getByRole('link', { name: 'Xem lại bài' }).click();
+    expect((await (await review).json()).runnerPayload.mode).toBe('review');
+    await expect(student.locator('iframe[title="SAT Bluebook Runner"]')).toBeVisible();
+    expect(startedAgain).toBe(false);
   } finally {
     await student.close();
   }
@@ -392,7 +425,21 @@ test('Class deadline, student submission, saved marks and private parent updates
           })
         ).status(),
       ).toBe(201);
-    await submit();
+    await student.goto('/student?task=' + task.id);
+    const manual = student.getByRole('article').filter({ hasText: task.title });
+    await manual.locator('summary').first().click();
+    const send = manual.getByRole('button', { name: 'Nộp bài ngay' });
+    await send.click();
+    await expect(manual).toContainText('Nhập nội dung, liên kết hoặc chọn tệp.');
+    const note = manual.getByRole('textbox');
+    await note.fill('QA translation');
+    await student.getByRole('button', { name: /Tất cả bài/ }).click();
+    await student.getByRole('button', { name: /^Tự luyện/ }).click();
+    await student.getByRole('button', { name: /^Cần làm/ }).click();
+    await expect(note).toHaveValue('QA translation');
+    await student.getByRole('button', { name: /^Tất cả/ }).click();
+    await send.click();
+    await expect(manual).toContainText('Chờ chấm');
     await page.goto('/ta/assignments?classId=' + classId);
     await expect(page.getByText(task.title, { exact: true })).toBeVisible();
     await expect(page.getByText('1/2 đã nộp')).toBeVisible();
@@ -526,4 +573,42 @@ test('TA inspects timing, solutions and wrong answers on a class webtest', async
   } finally {
     await student.close();
   }
+});
+
+test('Private mistake practice stays open on failed save and resumes the same attempt', async ({ page }) => {
+  await login(page, 'student');
+  await page.goto('/student/error-logs');
+  const create = page.getByRole('button', { name: /Tạo đề luyện lại/ });
+  await expect(create).toBeVisible();
+  const started = page.waitForResponse(
+    (r) => r.url().endsWith('/api/attempts') && r.request().method() === 'POST',
+  );
+  await create.click();
+  const { attempt, runnerPayload } = await (await started).json();
+  const data = await (await page.request.get('/api/assignments?library=1')).json();
+  const row = data.assignments.find((a: { id: string }) => a.id === attempt.assignmentId);
+  expect(row.assigned).toBe(false);
+  expect(row.class.id).toBe('course-library');
+  expect(data.practice.some((p: { id: string }) => p.id === 'practice-' + row.exam.id)).toBe(false);
+  expect(runnerPayload.mode).toBe('exam');
+  const frame = page.frameLocator('iframe[title="SAT Bluebook Runner"]');
+  const leave = async () => {
+    const exit = frame.locator('button[onclick="returnToTeacher(true)"]');
+    if (!(await exit.isVisible())) await frame.locator('#more-btn').click();
+    page.once('dialog', (d) => d.accept());
+    await exit.click();
+  };
+  await expect(frame.locator('#more-btn')).toBeVisible({ timeout: 15000 });
+  const endpoint = '**/api/attempts/' + attempt.id;
+  await page.route(endpoint, (route) => route.abort());
+  await leave();
+  await expect(page.getByText(/Chưa lưu được tiến độ/)).toBeVisible();
+  await page.unroute(endpoint);
+  await leave();
+  await expect(page).toHaveURL(/\/student$/);
+  const resume = page.waitForResponse(
+    (r) => r.url().endsWith('/api/attempts') && r.request().method() === 'POST',
+  );
+  await page.locator('article a[href="/exam/' + attempt.assignmentId + '"]').click();
+  expect((await (await resume).json()).attempt.id).toBe(attempt.id);
 });

@@ -3,7 +3,7 @@
 import { MathContent } from '@/components/MathContent';
 import { createRoot } from 'react-dom/client';
 import { flushSync } from 'react-dom';
-import { useEffect, useRef } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { useRouter } from 'next/navigation';
 import { WatermarkOverlay } from '@/components/WatermarkOverlay';
 
@@ -70,13 +70,35 @@ export function ExamRunnerFrame({
 }) {
   const iframeRef = useRef<HTMLIFrameElement | null>(null);
   const router = useRouter();
+  const [unsaved, showWarning] = useState(false);
 
   useEffect(() => {
+    let graded = payload.mode === 'review';
+    let pending = Promise.resolve(true);
+    function save(snapshot: unknown) {
+      pending = pending.then(async () => {
+        try {
+          const res = await fetch('/api/attempts/' + payload.attemptId, {
+            method: 'PATCH',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify(snapshot),
+            signal: AbortSignal.timeout(12000),
+          });
+          if (!res.ok) throw Error();
+          showWarning(false);
+          return true;
+        } catch {
+          showWarning(true);
+          return false;
+        }
+      });
+      return pending;
+    }
     function reportFailure() {
       iframeRef.current?.contentWindow?.postMessage({ type: 'SAT_LMS_SAVE_FAILED' }, window.location.origin);
     }
 
-    function handleMessage(event: MessageEvent) {
+    async function handleMessage(event: MessageEvent) {
       if (event.source !== iframeRef.current?.contentWindow || event.origin !== window.location.origin)
         return;
       const msg = event.data;
@@ -95,12 +117,9 @@ export function ExamRunnerFrame({
           window.location.origin,
         );
       } else if (msg.type === 'SAT_LMS_PROGRESS' && msg.payload) {
-        fetch(`/api/attempts/${payload.attemptId}`, {
-          method: 'PATCH',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify(msg.payload),
-        }).catch(() => {});
+        if (!graded) void save(msg.payload);
       } else if (msg.type === 'SAT_LMS_NEXT_MODULE' && msg.payload) {
+        await pending;
         fetch(`/api/attempts/${payload.attemptId}/next-module`, {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
@@ -120,6 +139,7 @@ export function ExamRunnerFrame({
           })
           .catch(reportFailure);
       } else if (msg.type === 'SAT_LMS_SUBMIT' && msg.payload) {
+        await pending;
         fetch(`/api/attempts/${payload.attemptId}`, {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
@@ -129,22 +149,27 @@ export function ExamRunnerFrame({
             if (!r.ok) throw new Error('Không lưu được bài làm.');
             return r.json();
           })
-          .then((graded) => {
+          .then((result) => {
+            graded = true;
+            showWarning(false);
             iframeRef.current?.contentWindow?.postMessage(
-              { type: 'SAT_LMS_GRADED', payload: graded },
+              { type: 'SAT_LMS_GRADED', payload: result },
               window.location.origin,
             );
           })
           .catch(reportFailure);
       } else if (msg.type === 'SAT_LMS_EXIT') {
-        if (msg.payload && payload.mode === 'exam') {
-          fetch(`/api/attempts/${payload.attemptId}`, {
-            method: 'PATCH',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify(msg.payload),
-          }).finally(() => {
-            router.push('/student');
-            router.refresh();
+        if (msg.payload && !graded) {
+          void save(msg.payload).then((ok) => {
+            if (ok) {
+              router.push('/student');
+              router.refresh();
+            } else {
+              iframeRef.current?.contentWindow?.postMessage(
+                { type: 'SAT_LMS_EXIT_FAILED' },
+                window.location.origin,
+              );
+            }
           });
         } else {
           router.push('/student');
@@ -165,6 +190,14 @@ export function ExamRunnerFrame({
         title="SAT Bluebook Runner"
         className="w-full h-screen border-0 block"
       />
+      {unsaved && (
+        <div
+          role="alert"
+          className="pointer-events-none absolute top-0 left-1/2 -translate-x-1/2 z-50 bg-red-800 text-white p-2 text-sm rounded-b-xl"
+        >
+          Chưa lưu được tiến độ. Giữ trang mở và kiểm tra kết nối.
+        </div>
+      )}
       {watermarkText && <WatermarkOverlay text={watermarkText} />}
     </div>
   );

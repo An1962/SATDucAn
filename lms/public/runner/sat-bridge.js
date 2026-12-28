@@ -391,11 +391,13 @@
     // Override returnToTeacher to exit back to LMS
     window.returnToTeacher = function (askConfirm) {
       if (askConfirm && !bridgeState.isReview) {
-        if (!confirm('Thoát bài làm và quay lại trang LMS? Tiến độ của bạn đã được lưu.')) return;
+        if (!confirm('Lưu tiến độ và quay lại danh sách bài tập?')) return;
       }
       if (typeof timerInterval !== 'undefined' && timerInterval) {
         clearInterval(timerInterval);
       }
+      clearTimeout(bridgeState.syncTimer);
+      bridgeState.submitting = true;
       window.parent.postMessage({ type: 'SAT_LMS_EXIT', payload: collectSnapshot() }, '*');
     };
 
@@ -425,6 +427,13 @@
     if (event.source !== window.parent || event.origin !== location.origin) return;
     var msg = event.data;
     if (!msg || typeof msg !== 'object') return;
+    if (msg.type === 'SAT_LMS_EXIT_FAILED') {
+      bridgeState.submitting = false;
+      timeLeft = Math.max(0, Math.ceil((endsAt - Date.now()) / 1000));
+      if (timeLeft > 0) runClock();
+      else window.submitExam();
+      return;
+    }
     if (msg.type === 'SAT_LMS_SAVE_FAILED') {
       bridgeState.submitting = false;
       alert('Chưa xác nhận được kết quả. Kiểm tra kết nối và thử nộp lại.');

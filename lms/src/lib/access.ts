@@ -45,11 +45,13 @@ export async function catalog(userId: string) {
   });
   const filter: Prisma.AssignmentWhereInput = {
     OR: [
+      { createdBy: userId, classId: library },
       { title: { contains: 'Zero-Day Diagnostic' }, attempts: { some: { studentId: userId } } },
       { id: { in: [...tasks.map((t) => t.assignmentId), ...lessons.map((l) => l.assignmentId!)] } },
       { classId: { in: ids }, id: { notIn: linked.map((l) => l.assignmentId!) } },
     ],
     AND: [
+      { OR: [{ createdBy: userId }, { creator: { role: { not: 'student' } } }] },
       {
         OR: [
           { taskType: 'manual_task' },
@@ -61,20 +63,37 @@ export async function catalog(userId: string) {
   return { filter, lessons, tasks };
 }
 // Standalone published exams only. Lesson visibility and class deadlines remain authoritative.
-export async function standalone(userId: string, examId?: string) {
+export async function standalone(
+  userId: string,
+  examId?: string,
+  knownAccess?: Awaited<ReturnType<typeof catalog>>,
+) {
   const reserved = await prisma.lesson.findMany({
     where: { examId: { not: null } },
     select: { examId: true },
   });
-  const own = await catalog(userId);
+  const own = knownAccess ?? (await catalog(userId));
   const assigned = await prisma.assignment.findMany({ where: own.filter, select: { examId: true } });
   return prisma.exam.findMany({
     where: {
       id: { equals: examId, notIn: [...reserved, ...assigned].flatMap((r) => (r.examId ? [r.examId] : [])) },
       isPublished: true,
+      creator: { role: { not: 'student' } },
       modules: { some: { moduleIndex: 1, questions: { some: { isArchived: false } } } },
     },
-    select: { id: true, title: true, section: true, createdBy: true },
+    select: {
+      id: true,
+      title: true,
+      section: true,
+      createdBy: true,
+      modules: {
+        select: {
+          moduleIndex: true,
+          timeLimitMin: true,
+          _count: { select: { questions: { where: { isArchived: false } } } },
+        },
+      },
+    },
     orderBy: { createdAt: 'desc' },
   });
 }

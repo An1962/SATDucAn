@@ -14,7 +14,10 @@ export default function ExamRunnerPage() {
   const [error, setError] = useState('');
 
   useEffect(() => {
+    let active = true;
     async function startOrResume() {
+      setError('');
+      setPayload(null);
       const [meRes, attRes] = await Promise.all([
         fetch('/api/auth/me'),
         reviewAttemptId
@@ -25,6 +28,11 @@ export default function ExamRunnerPage() {
               body: JSON.stringify({ assignmentId: params.assignmentId }),
             }),
       ]);
+      if (!active) return;
+      if (attRes.status === 401) {
+        router.replace('/login');
+        return;
+      }
       if (meRes.ok) {
         const me = await meRes.json();
         if (me.user) setWatermarkText(`${me.user.fullName} - ${me.user.email}`);
@@ -34,10 +42,15 @@ export default function ExamRunnerPage() {
         setError(data.error || 'Không thể mở bài thi.');
         return;
       }
-      setPayload(data.runnerPayload);
+      if (active) setPayload(data.runnerPayload);
     }
-    startOrResume();
-  }, [params.assignmentId, reviewAttemptId]);
+    startOrResume().catch(() => {
+      if (active) setError('Không kết nối được với máy chủ. Kiểm tra mạng rồi mở lại bài.');
+    });
+    return () => {
+      active = false;
+    };
+  }, [params.assignmentId, reviewAttemptId, router]);
 
   if (error) {
     return (

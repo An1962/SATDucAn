@@ -121,77 +121,105 @@ export function DashboardShell({ user, children }: { user: SessionUser; children
                 {sidebarCollapsed ? '☰' : '‹'}
               </button>
             )}
-            <Link href="/" className="font-black text-base sm:text-lg tracking-wide truncate">
+            <Link
+              href={isStaff ? '/' : '/student'}
+              className="font-black text-base sm:text-lg tracking-wide truncate"
+            >
               SAT THỦ KHOA <span className="text-[#FFD700]">ĐỨC AN</span>
             </Link>
 
             {!isStaff && (
-              <nav className="flex items-center gap-1.5 text-xs sm:text-sm font-semibold ml-3">
-                <Link
-                  href="/student/courses"
-                  className={`px-3 py-1.5 rounded-lg whitespace-nowrap transition ${
-                    pathname.startsWith('/student/courses')
-                      ? 'bg-[#FFD700] text-[#003366]'
-                      : 'hover:bg-white/10'
-                  }`}
-                >
-                  Khóa học
-                </Link>
-                <Link
-                  href="/student"
-                  className={`px-3 py-1.5 rounded-lg whitespace-nowrap transition ${
-                    pathname === '/student' ? 'bg-[#FFD700] text-[#003366]' : 'hover:bg-white/10'
-                  }`}
-                >
-                  Bài tập &amp; Thi thử
-                </Link>
-                <Link
-                  href="/student/error-logs"
-                  className={`px-3 py-1.5 rounded-lg whitespace-nowrap transition ${
-                    pathname.startsWith('/student/error-logs')
-                      ? 'bg-[#FFD700] text-[#003366]'
-                      : 'hover:bg-white/10'
-                  }`}
-                >
-                  Kho lỗi sai
-                </Link>
-                <Link
-                  href="/student/vocab"
-                  className={`px-3 py-1.5 rounded-lg whitespace-nowrap transition ${
-                    pathname.startsWith('/student/vocab')
-                      ? 'bg-[#FFD700] text-[#003366]'
-                      : 'hover:bg-white/10'
-                  }`}
-                >
-                  Từ vựng SAT
-                </Link>
+              <nav
+                aria-label="Học tập"
+                className="fixed inset-x-0 bottom-0 bg-white border-t border-slate-200 pb-[env(safe-area-inset-bottom)] text-[#003366] flex lg:static lg:border-none lg:bg-transparent lg:text-white lg:gap-1 lg:ml-5"
+              >
+                {[
+                  ['/student', 'Bài tập', 'M4 5h16v16H4z M9 3h6v4H9z M8 12h8 M8 16h5'],
+                  ['/student/courses', 'Khóa học', 'M12 6Q7 3 2 5v14q5-2 10 1 5-3 10-1V5q-5-2-10 1v14'],
+                  ['/student/error-logs', 'Kho lỗi sai', 'M5 6a9 9 0 1 1-2 9 M5 2v5H1 M9 9l6 6m-6 0 6-6'],
+                  ['/student/vocab', 'Từ vựng', 'M7 3h13v16H7z M4 6v16h13 M10 8h7m-7 4h4'],
+                ].map(([href, label, path]) => {
+                  const active =
+                    pathname === href || (href !== '/student' && pathname.startsWith(href + '/'));
+                  return (
+                    <Link
+                      key={href}
+                      href={href}
+                      aria-current={active ? 'page' : undefined}
+                      className={
+                        'flex-1 flex flex-col items-center gap-1 py-2.5 lg:px-4 lg:rounded-lg whitespace-nowrap font-bold text-xs lg:text-sm ' +
+                        (active ? 'bg-blue-50 lg:bg-[#ffda33] lg:text-[#003366]' : 'lg:hover:bg-white/10')
+                      }
+                    >
+                      <svg
+                        aria-hidden="true"
+                        viewBox="0 0 24 24"
+                        className="lg:hidden size-5"
+                        fill="none"
+                        stroke="currentColor"
+                        strokeWidth="1.8"
+                        strokeLinecap="round"
+                        strokeLinejoin="round"
+                      >
+                        <path d={path} />
+                      </svg>
+                      {label}
+                    </Link>
+                  );
+                })}
               </nav>
             )}
           </div>
 
-          <div className="flex items-center gap-2 shrink-0">
-            <div className="text-right hidden sm:block">
-              <div className="text-xs font-bold leading-tight">{user.fullName}</div>
-              <div className="text-[10px] uppercase tracking-wider text-[#FFD700] font-bold">{roleLabel}</div>
+          {!isStaff ? (
+            <details className="relative shrink-0">
+              <summary className="cursor-pointer rounded-lg bg-white/10 px-3 py-2 text-sm font-bold">
+                Tài khoản
+              </summary>
+              <div className="absolute right-0 mt-2 w-56 p-3 shadow-xl rounded-xl bg-white text-slate-900 border border-slate-200">
+                <strong className="block break-words px-2 py-2">{user.fullName}</strong>
+                <button
+                  className="p-2 w-full text-left hover:bg-blue-50"
+                  onClick={(e) => {
+                    e.currentTarget.closest('details')?.removeAttribute('open');
+                    setPwdMsg(null);
+                    setShowPwdModal(true);
+                  }}
+                >
+                  Đổi mật khẩu
+                </button>
+                <button onClick={handleLogout} className="p-2 w-full text-left hover:bg-blue-50">
+                  Đăng xuất
+                </button>
+              </div>
+            </details>
+          ) : (
+            <div className="flex items-center gap-2 shrink-0">
+              <div className="text-right hidden sm:block">
+                <div className="text-xs font-bold leading-tight">{user.fullName}</div>
+                <div className="text-[10px] uppercase tracking-wider text-[#FFD700] font-bold">
+                  {roleLabel}
+                </div>
+              </div>
+              <button
+                type="button"
+                onClick={() => {
+                  setPwdMsg(null);
+                  setShowPwdModal(true);
+                }}
+                className="px-2.5 py-1.5 rounded-lg bg-white/10 hover:bg-white/20 text-xs font-bold whitespace-nowrap transition cursor-pointer"
+              >
+                Đổi mật khẩu
+              </button>
+              <button
+                type="button"
+                onClick={handleLogout}
+                className="px-2.5 py-1.5 rounded-lg bg-white/10 hover:bg-white/20 text-xs font-bold whitespace-nowrap transition cursor-pointer"
+              >
+                Đăng xuất
+              </button>
             </div>
-            <button
-              type="button"
-              onClick={() => {
-                setPwdMsg(null);
-                setShowPwdModal(true);
-              }}
-              className="px-2.5 py-1.5 rounded-lg bg-white/10 hover:bg-white/20 text-xs font-bold whitespace-nowrap transition cursor-pointer"
-            >
-              Đổi mật khẩu
-            </button>
-            <button
-              type="button"
-              onClick={handleLogout}
-              className="px-2.5 py-1.5 rounded-lg bg-white/10 hover:bg-white/20 text-xs font-bold whitespace-nowrap transition cursor-pointer"
-            >
-              Đăng xuất
-            </button>
-          </div>
+          )}
         </div>
       </header>
 
@@ -241,7 +269,9 @@ export function DashboardShell({ user, children }: { user: SessionUser; children
           </aside>
         )}
 
-        <main className="flex-1 min-w-0 max-w-7xl mx-auto w-full px-4 py-6">
+        <main
+          className={'flex-1 min-w-0 max-w-7xl mx-auto w-full px-4 py-6 ' + (!isStaff ? 'pb-28 lg:pb-6' : '')}
+        >
           {!isStaff && <Reminders user={user.id} />}
           {children}
         </main>
