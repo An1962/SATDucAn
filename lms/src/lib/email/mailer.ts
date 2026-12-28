@@ -1,3 +1,4 @@
+import { isIP } from 'node:net';
 import { randomUUID } from 'node:crypto';
 import { scoreText } from '@/lib/sat/marks';
 import nodemailer from 'nodemailer';
@@ -211,6 +212,17 @@ async function brevo(key: string, letter?: { subject: string; recipientEmail: st
     };
   }
 }
+// Only surface the SMTP status and a validated IP, never the raw server reply.
+function verificationError(err: unknown) {
+  const e = err as { responseCode?: number; response?: string };
+  const message = describe(err);
+  const code = e.responseCode && /^[45]\d\d$/.test(String(e.responseCode)) ? 'SMTP ' + e.responseCode + ' · ' : '';
+  const ip = message.startsWith('Brevo từ chối IP')
+    ? e.response?.match(/\b(?:\d{1,3}\.){3}\d{1,3}\b/g)?.find((value) => isIP(value) === 4)
+    : undefined;
+  return code + (ip ? 'IP ' + ip + ' · ' : '') + message;
+}
+
 export async function verifyMail() {
   const key = apiKey();
   if (key) return brevo(key);
@@ -221,7 +233,7 @@ export async function verifyMail() {
     await smtp.verify();
     return { status: 'ready', message: 'Đã kết nối và xác thực SMTP. Chưa gửi thư.' };
   } catch (err) {
-    return { status: 'failed', message: describe(err) };
+    return { status: 'failed', message: verificationError(err) };
   } finally {
     smtp?.close();
   }

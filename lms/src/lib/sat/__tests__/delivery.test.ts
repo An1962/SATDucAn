@@ -73,3 +73,14 @@ it('uses Brevo API without duplicate SMTP fallback, even on timeout', async () =
   expect((await sendParentReportEmail(args)).status).toBe('unknown');
   expect(out.sendMail).not.toHaveBeenCalled();
 });
+
+it('reports the blocked IP and status without disclosing SMTP reply details', async () => {
+  out.verify.mockRejectedValueOnce({
+    responseCode: 535,
+    response: '535 Unauthorized IP 192.0.2.15 account private@example.invalid',
+  });
+  const result = await verifyMail();
+  expect(result.message).toContain('SMTP 535 · IP 192.0.2.15');
+  expect(result.message).not.toContain('private');
+  expect(out.sendMail).not.toHaveBeenCalled();
+});
