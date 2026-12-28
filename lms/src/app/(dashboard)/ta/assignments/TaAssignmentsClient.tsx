@@ -1,6 +1,7 @@
 'use client';
 
-import { useEffect, useState } from 'react';
+import { MathContent } from '@/components/MathContent';
+import { useEffect, useRef, useState } from 'react';
 
 interface AttemptItem {
   id: string;
@@ -290,7 +291,8 @@ export function TaAssignmentsClient() {
                           <>
                             {t.rawCorrect}/{t.rawTotal} đúng ·{' '}
                             {t.totalScore != null ? t.totalScore + '/800 · ' : ''}
-                            {Math.floor(t.elapsedSec / 60)} phút {t.elapsedSec % 60} giây
+                            {Math.floor(t.elapsedSec / 60)} phút {t.elapsedSec % 60} giây{' '}
+                            <Inspect key={t.id} attempt={t} />
                           </>
                         )}
                       </td>
@@ -327,6 +329,141 @@ function Submission({ id, raw }: { id: string; raw: string }) {
           Tải {data.fileName}
         </a>
       )}
+    </div>
+  );
+}
+type Review = {
+  attempt: { tabSwitchCount: number; answers: { questionId: string; timeSpentSec: number }[] };
+  runnerPayload: {
+    config: { title: string };
+    reviewModules: {
+      label: string;
+      moduleIndex: number;
+      statuses: string[];
+      userAnswers: Record<string, string>;
+      correctCount: number;
+      totalCount: number;
+      questions: {
+        id: string;
+        skill: string;
+        stimulus: string;
+        stem: string;
+        options: Record<string, string>;
+        correct: string;
+        explPassage: string;
+        explAnswer: string;
+      }[];
+    }[];
+  };
+};
+function Inspect({ attempt }: { attempt: AttemptItem }) {
+  const ref = useRef<HTMLDialogElement>(null);
+  const [review, show] = useState<Review>(),
+    [error, say] = useState(''),
+    [onlyErrors, filter] = useState(false);
+  const times = new Map(review?.attempt.answers.map((a) => [a.questionId, a.timeSpentSec]));
+  async function open() {
+    ref.current?.showModal();
+    say('');
+    try {
+      const response = await fetch('/api/attempts/' + attempt.id, { cache: 'no-store' });
+      if (!response.ok) throw Error();
+      const data: Review = await response.json();
+      if (!data.runnerPayload.reviewModules.length) throw Error();
+      show(data);
+    } catch {
+      say('Không tải được bài làm. Đóng và mở lại để thử lại.');
+    }
+  }
+  return (
+    <div className="mt-2">
+      <button className="quiet" onClick={open}>
+        Xem bài làm
+      </button>
+      <dialog
+        ref={ref}
+        className="m-auto rounded-2xl w-[min(94vw,820px)] max-h-[88dvh] backdrop:bg-slate-900/60"
+        onClose={() => {
+          show(undefined);
+          filter(false);
+        }}
+      >
+        <div className="sticky z-10 top-0 p-4 bg-[#003366] text-white bar justify-between">
+          <b>
+            {attempt.student.fullName} · {attempt.rawCorrect}/{attempt.rawTotal} đúng
+          </b>
+          <button className="quiet" onClick={() => ref.current?.close()}>
+            Đóng
+          </button>
+        </div>
+        <div className="p-5 space-y-4">
+          {review ? (
+            <>
+              <strong>{review.runnerPayload.config.title}</strong>
+              <div className="bar justify-between">
+                <span>
+                  {attempt.elapsedSec} giây · {review.attempt.tabSwitchCount} lần chuyển tab
+                </span>
+                <label>
+                  <input type="checkbox" checked={onlyErrors} onChange={(e) => filter(e.target.checked)} />{' '}
+                  Chỉ câu sai và bỏ qua
+                </label>
+              </div>
+              {review.runnerPayload.reviewModules.map((m) => (
+                <section key={m.moduleIndex}>
+                  <h3 className="bg-blue-50 p-3 rounded-lg">
+                    {m.label} · {m.correctCount}/{m.totalCount}
+                  </h3>
+                  {onlyErrors && m.correctCount === m.totalCount && (
+                    <p className="p-3">Đúng toàn bộ câu hỏi.</p>
+                  )}
+                  {m.questions.map((q, i) => {
+                    const correct = m.statuses[i] === 'correct';
+                    if (onlyErrors && correct) return null;
+                    const answer = m.userAnswers[q.id] || '';
+                    return (
+                      <article key={q.id} className="py-5 border-b space-y-3 text-base">
+                        <b className={correct ? 'text-emerald-800' : 'text-red-800'}>
+                          Câu {i + 1} · {correct ? 'Đúng' : answer ? 'Sai' : 'Bỏ qua'} ·{' '}
+                          {times.get(q.id) ? times.get(q.id) + ' giây' : 'Chưa ghi thời gian'}
+                        </b>
+                        <MathContent html={q.stimulus} />
+                        <MathContent html={q.stem} />
+                        {Object.entries(q.options || {}).map(
+                          ([k, v]) =>
+                            v && (
+                              <div className="bar" key={k}>
+                                <b>{k}.</b>
+                                <MathContent html={v} />
+                              </div>
+                            ),
+                        )}
+                        <div className="bar bg-slate-50 rounded-lg p-3">
+                          <b>Đã chọn</b>
+                          <MathContent
+                            html={answer.replace(/&/g, '&amp;').replace(/</g, '&lt;') || 'Bỏ qua'}
+                          />
+                          <b>Đáp án</b>
+                          <MathContent html={q.correct} />
+                        </div>
+                        {(q.explAnswer || q.explPassage) && (
+                          <details>
+                            <summary>Lời giải</summary>
+                            <MathContent html={q.explPassage} />
+                            <MathContent html={q.explAnswer} />
+                          </details>
+                        )}
+                      </article>
+                    );
+                  })}
+                </section>
+              ))}
+            </>
+          ) : (
+            <p role="status">{error || 'Đang tải bài làm…'}</p>
+          )}
+        </div>
+      </dialog>
     </div>
   );
 }

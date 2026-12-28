@@ -54,6 +54,7 @@ export async function POST(req: NextRequest) {
 
   try {
     let rows: Record<string, unknown>[] = [];
+    let destination: string | null = null;
     const conflicts = new Set<number>();
     let parents = false,
       automatic = false,
@@ -97,7 +98,14 @@ export async function POST(req: NextRequest) {
         if (!settings.id)
           return NextResponse.json({ error: 'Admin cần liên kết Google Sheets trước.' }, { status: 400 });
         const sheets = await contactWorkbook(settings.id);
-        const preferLatest = body.preferLatestParent !== false;
+        const preferLatest = !automatic && body.preferLatestParent === true;
+        if (!automatic && !parents && body.targetClass) {
+          const group = await prisma.class.findFirst({
+            where: { id: String(body.targetClass), status: 'active' },
+          });
+          if (!group) return NextResponse.json({ error: 'Lớp nhận không khả dụng.' }, { status: 400 });
+          destination = group.id;
+        }
         const reconciled = reconcileContactsSmart(sheets.students.rows, sheets.parents.rows, preferLatest);
         reconciled.pairs.forEach((p, i) => {
           if (p.conflict) conflicts.add(i);
@@ -123,7 +131,7 @@ export async function POST(req: NextRequest) {
               sheets.students.rows.filter(
                 (row) => !body.className || parseContact(row).class_code === body.className,
               ),
-              sheets.parents.rows,
+              reconciled.pairs.filter((p) => !p.conflict).map((p) => p.row),
             );
       } else rows = Array.isArray(body.rows) ? body.rows : [];
     }
@@ -159,7 +167,15 @@ export async function POST(req: NextRequest) {
       classCache.set(c.name.trim().toLowerCase(), c.id);
     }
 
-    const pendingUpdates: Array<{ id: string; data: { phone: string | null; parentName: string | null; parentPhone: string | null; parentEmail: string | null } }> = [];
+    const pendingUpdates: Array<{
+      id: string;
+      data: {
+        phone: string | null;
+        parentName: string | null;
+        parentPhone: string | null;
+        parentEmail: string | null;
+      };
+    }> = [];
     const pendingMemberships: Array<{ classId: string; userId: string }> = [];
 
     for (let i = 0; i < rows.length; i++) {
@@ -184,13 +200,7 @@ export async function POST(req: NextRequest) {
         fail('Kiểm tra email học sinh và phụ huynh.');
         continue;
       }
-      let existingUser = matchContact(people, email, phone);
-      if (existingUser === 'conflict' && parents && phone) {
-        const byUniquePhone = people.filter((u) => u.role === 'student' && phone && parseContact({ phone: u.phone }).phone === phone);
-        if (byUniquePhone.length === 1) {
-          existingUser = byUniquePhone[0];
-        }
-      }
+      const existingUser = matchContact(people, email, phone);
       if (typeof existingUser === 'string') {
         fail('Email hoặc SĐT trùng nhiều hồ sơ hay mâu thuẫn. Cần kiểm tra thủ công.');
         continue;
@@ -208,7 +218,7 @@ export async function POST(req: NextRequest) {
         continue;
       }
 
-      let targetClassId: string | null = null;
+      let targetClassId: string | null = destination;
       if (classCode) {
         const key = classCode.toLowerCase();
         if (classCache.has(key)) {
@@ -270,7 +280,10 @@ export async function POST(req: NextRequest) {
         credentials.push({ email, fullName, tempPassword, classCode });
       }
 
-      if (targetClassId) {
+      if (
+        targetClassId &&
+        !pendingMemberships.some((m) => m.userId === userId && m.classId === targetClassId)
+      ) {
         pendingMemberships.push({ classId: targetClassId, userId });
       }
     }
@@ -279,9 +292,7 @@ export async function POST(req: NextRequest) {
     const BATCH_SIZE = 20;
     for (let i = 0; i < pendingUpdates.length; i += BATCH_SIZE) {
       const slice = pendingUpdates.slice(i, i + BATCH_SIZE);
-      await Promise.all(
-        slice.map((u) => prisma.user.update({ where: { id: u.id }, data: u.data })),
-      );
+      await Promise.all(slice.map((u) => prisma.user.update({ where: { id: u.id }, data: u.data })));
     }
     for (let i = 0; i < pendingMemberships.length; i += BATCH_SIZE) {
       const slice = pendingMemberships.slice(i, i + BATCH_SIZE);

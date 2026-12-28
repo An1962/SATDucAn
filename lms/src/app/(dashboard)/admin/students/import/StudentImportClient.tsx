@@ -21,15 +21,21 @@ Lê Thảo Vy,vy.le@student.vn,0902000222,0912000222,phuhuynh.vy@gmail.com,SAT T
 
 export function StudentImportClient({ admin }: { admin: boolean }) {
   const [parents, mode] = useState(false),
-    [preferLatestParent, setPreferLatestParent] = useState(true),
+    [preferLatestParent, setPreferLatestParent] = useState(false),
     [url, link] = useState(''),
     [auto, toggle] = useState(false),
     [connected, connect] = useState(false);
   const [tabs, setTabs] = useState<string[]>([]),
     [classes, setClasses] = useState<string[]>([]),
     [className, setClass] = useState('');
+  const [dest, setDest] = useState(''),
+    [groups, setGroups] = useState<{ id: string; name: string }[]>([]);
   const path = '/api/admin/students/import';
   useEffect(() => {
+    fetch('/api/classes')
+      .then((r) => r.json())
+      .then((d) => setGroups(d.classes || []))
+      .catch(() => setGroups([]));
     fetch(path)
       .then((r) => r.json())
       .then((d) => {
@@ -46,6 +52,7 @@ export function StudentImportClient({ admin }: { admin: boolean }) {
       !confirm(
         'Tạo tài khoản cho học sinh hợp lệ trong ' +
           (className || 'tất cả các lớp') +
+          (dest ? ' và thêm vào lớp ' + groups.find((g) => g.id === dest)?.name : '') +
           '? Hãy tải danh sách mật khẩu tạm sau khi nhập.',
       )
     )
@@ -62,6 +69,7 @@ export function StudentImportClient({ admin }: { admin: boolean }) {
           preferLatestParent,
           sync: check ? 'check' : 'manual',
           className,
+          targetClass: parents ? undefined : dest,
           parents,
         }),
       });
@@ -213,6 +221,19 @@ export function StudentImportClient({ admin }: { admin: boolean }) {
             <button className="quiet" disabled={uploading} onClick={() => sync(false, true)}>
               Kiểm tra hai tab
             </button>
+            {!parents && (
+              <label>
+                Lớp nhận học viên{' '}
+                <select className="control" value={dest} onChange={(e) => setDest(e.target.value)}>
+                  <option value="">Chỉ nhập hồ sơ</option>
+                  {groups.map((g) => (
+                    <option key={g.id} value={g.id}>
+                      {g.name}
+                    </option>
+                  ))}
+                </select>
+              </label>
+            )}
             {tabs.map((t) => (
               <strong key={t}>✓ {t}</strong>
             ))}

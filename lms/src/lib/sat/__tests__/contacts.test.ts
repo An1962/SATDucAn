@@ -1,3 +1,4 @@
+import { enrichStudentsWithParents } from '../../roster';
 import { describe, it, expect } from 'vitest';
 import { reconcileContacts, contactTab, matchContact, parseContact, phoneKey } from '../../roster';
 describe('import 2 tabs', () => {
@@ -34,4 +35,20 @@ it('selects the exact form tabs and joins parent phone to student email only if 
   expect(parseContact(reconcileContacts([s], [p])[0].row).email).toBe(s.email);
   expect(reconcileContacts([s, { ...s, email: 'two@example.invalid' }], [p])[0].conflict).toBe(true);
   expect(reconcileContacts([s], [p, { ...p, parentemail: 'other@example.invalid' }])[0].conflict).toBe(true);
+});
+
+it('does not link siblings or copy conflicting email addresses', () => {
+  const pupil = { email: 'a@example.invalid', phone: '0911111111', parent_phone: '0922222222' };
+  const ph = { parent_phone: pupil.parent_phone, parent_email: 'parent@example.invalid' };
+  const read = (rows: Record<string, string>[]) =>
+    parseContact(enrichStudentsWithParents([pupil], rows)[0]).parent_email;
+  expect(read([ph])).toBe('');
+  expect(read([{ ...ph, phone: pupil.phone, email: 'b@example.invalid' }])).toBe('');
+  expect(read([{ ...ph, phone: pupil.phone }])).toBe(ph.parent_email);
+  expect(
+    read([
+      { ...ph, phone: pupil.phone },
+      { ...ph, phone: pupil.phone, parent_email: 'second@example.invalid' },
+    ]),
+  ).toBe('');
 });

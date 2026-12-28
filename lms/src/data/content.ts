@@ -380,7 +380,7 @@ export const LANDING_CONTENT: Record<Lang, LandingContent> = {
       tagline: 'Hệ thống luyện thi Digital SAT & giáo trình Unlock SAT 1600.',
       lmsLinksTitle: 'Nền tảng học tập (LMS)',
       lmsLinks: [
-        { href: '/login', label: 'Đăng nhập Học viên / Quản trị' },
+        { href: '/login', label: 'Đăng nhập học sinh' },
         { href: '/diagnostic', label: 'Làm bài Test đầu vào Bluebook' },
       ],
       contactTitle: 'Liên hệ tư vấn',
@@ -629,7 +629,7 @@ export const LANDING_CONTENT: Record<Lang, LandingContent> = {
       tagline: 'Global 1-on-1 Digital SAT Coaching & Unlock SAT 1600 Curriculum.',
       lmsLinksTitle: 'Student Platform (LMS)',
       lmsLinks: [
-        { href: '/login', label: 'Student & Mentor Sign In' },
+        { href: '/login', label: 'Student Sign In' },
         { href: '/diagnostic', label: 'Online Bluebook Diagnostic' },
       ],
       contactTitle: 'Global Admissions',

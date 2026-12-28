@@ -81,9 +81,7 @@ export function matchAttendanceNames(
     if (!foldInput) continue;
 
     const inputPhone = cleanPhone(input) || '';
-    let hits = inputPhone
-      ? normalizedRoster.filter((r) => r.phone && r.phone === inputPhone)
-      : [];
+    let hits = inputPhone ? normalizedRoster.filter((r) => r.phone && r.phone === inputPhone) : [];
 
     // 1. Exact full-name match
     if (hits.length === 0) {
@@ -117,7 +115,7 @@ export function matchAttendanceNames(
 }
 export function parseContact(raw: Record<string, unknown>) {
   const keys = Object.entries(raw).map(([k, v]) => [normalized(k), String(v ?? '').trim()]);
-  const find = (...names: string[]) => keys.find(([k]) => names.includes(k))?.[1] || '';
+  const find = (...names: string[]) => keys.find(([k, v]) => v && names.includes(k))?.[1] || '';
   return {
     full_name: find('fullname', 'hotenhocsinh', 'hovatenhocsinh', 'hotenhocvien'),
     email: find('email', 'emailcuahocsinh', 'emailhocsinh', 'studentemail', 'emailhocvien').toLowerCase(),
@@ -194,11 +192,7 @@ export function reconcileContacts(students: Row[], parents: Row[]) {
   });
 }
 
-export function reconcileContactsSmart(
-  students: Row[],
-  parents: Row[],
-  preferLatestParent = true,
-) {
+export function reconcileContactsSmart(students: Row[], parents: Row[], preferLatestParent = true) {
   const byPhone = new Map<string, Set<string>>();
   const byEmail = new Map<string, Set<string>>();
   const add = (k: string, v: string, map: Map<string, Set<string>>) => {
@@ -263,11 +257,8 @@ export function reconcileContactsSmart(
     if (identityConflict) identityConflicts++;
 
     const multiParentConflict = !preferLatestParent && multiParentPhones.has(p.phone);
-    const chosenIdx = key
-      ? latestWithEmailByKey.get(key) ?? latestIndexByKey.get(key)
-      : undefined;
-    const skippedOlder =
-      preferLatestParent && Boolean(key) && chosenIdx !== undefined && chosenIdx !== idx;
+    const chosenIdx = key ? (latestWithEmailByKey.get(key) ?? latestIndexByKey.get(key)) : undefined;
+    const skippedOlder = preferLatestParent && Boolean(key) && chosenIdx !== undefined && chosenIdx !== idx;
 
     pairs.push({
       row: email && !p.email ? { studentemail: email, ...row } : row,
@@ -283,38 +274,28 @@ export function reconcileContactsSmart(
   };
 }
 
-/**
- * Enriches student rows from the student tab with latest parent_email/parent_name/parent_phone
- * from the parent tab (matching uniquely by student phone, or by parent_phone if student phone is missing).
- */
+// Only student identifiers can link a parent response to a learner.
 export function enrichStudentsWithParents(students: Row[], parents: Row[]): Row[] {
-  const byStuPhone = new Map<string, { parent_email: string; parent_name: string; parent_phone: string }>();
-  const byParPhone = new Map<string, { parent_email: string; parent_name: string; parent_phone: string }>();
-
-  for (const row of parents) {
-    const p = parseContact(row);
-    if (!p.parent_email || !p.parent_email.includes('@')) continue;
-    const info = {
-      parent_email: p.parent_email,
-      parent_name: p.parent_name,
-      parent_phone: p.parent_phone,
-    };
-    if (p.phone) byStuPhone.set(p.phone, info);
-    if (p.parent_phone) byParPhone.set(p.parent_phone, info);
-  }
-
+  const candidates = parents.map(parseContact).filter((p) => p.parent_email && p.parent_email.includes('@'));
   return students.map((row) => {
     const s = parseContact(row);
-    if (s.parent_email && s.parent_email.includes('@')) return row;
-    const hit =
-      (s.phone && byStuPhone.get(s.phone)) ||
-      (s.parent_phone && byParPhone.get(s.parent_phone));
-    if (!hit) return row;
+    if (s.parent_email) return row;
+    const matches = candidates.filter(
+      (p) => (s.phone && p.phone === s.phone) || (s.email && p.email === s.email),
+    );
+    if (
+      matches.some(
+        (p) => (s.email && p.email && p.email !== s.email) || (s.phone && p.phone && p.phone !== s.phone),
+      ) ||
+      new Set(matches.map((p) => p.parent_email)).size !== 1
+    )
+      return row;
+    const hit = matches[matches.length - 1];
     return {
       ...row,
       parent_email: hit.parent_email,
-      ...(s.parent_name ? {} : hit.parent_name ? { parent_name: hit.parent_name } : {}),
-      ...(s.parent_phone ? {} : hit.parent_phone ? { parent_phone: hit.parent_phone } : {}),
+      parent_name: s.parent_name || hit.parent_name,
+      parent_phone: s.parent_phone || hit.parent_phone,
     };
   });
 }

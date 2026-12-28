@@ -159,7 +159,61 @@ function describe(err: unknown) {
     );
   return 'Không xác nhận được kết quả từ SMTP. Kiểm tra nhật ký Brevo trước khi gửi lại.';
 }
+function apiKey() {
+  return process.env.E2E_DRY_RUN === '1' ? '' : process.env.BREVO_API_KEY?.trim() || '';
+}
+function sender() {
+  const raw = (process.env.BREVO_FROM || process.env.SMTP_FROM || '').trim();
+  const address = raw.match(/^([^<>]*)<([^<>]+)>$/);
+  const email = address?.[2]?.trim() || raw;
+  if (!validMailbox(email)) return null;
+  return { email, name: address?.[1]?.trim().replace(/^"|"$/g, '') || 'SAT Thủ Khoa Đức An' };
+}
+async function brevo(key: string, letter?: { subject: string; recipientEmail: string; html: string }) {
+  const from = sender();
+  if (!from) return { status: 'failed', message: 'Kiểm tra địa chỉ gửi BREVO_FROM hoặc SMTP_FROM.' };
+  try {
+    const response = await fetch('https://api.brevo.com/v3/' + (letter ? 'smtp/email' : 'account'), {
+      method: letter ? 'POST' : 'GET',
+      cache: 'no-store',
+      redirect: 'error',
+      signal: AbortSignal.timeout(15000),
+      headers: { 'api-key': key, 'Content-Type': 'application/json', accept: 'application/json' },
+      body: letter
+        ? JSON.stringify({
+            sender: from,
+            to: [{ email: letter.recipientEmail }],
+            subject: letter.subject,
+            htmlContent: letter.html,
+          })
+        : undefined,
+    });
+    if (response.ok) {
+      if (!letter) return { status: 'ready', message: 'Đã xác thực Brevo API. Chưa gửi thư.' };
+      const receipt = await response.json();
+      if (receipt?.messageId) return { status: 'sent', message: '' };
+      return { status: 'unknown', message: 'Chưa có mã thư. Kiểm tra nhật ký Brevo.' };
+    }
+    const code = response.status;
+    return {
+      status: letter && (code >= 500 || code === 408) ? 'unknown' : 'failed',
+      message:
+        code === 429
+          ? 'Brevo đã giới hạn số lượt gửi. Thử lại sau.'
+          : code === 401 || code === 403
+            ? 'Brevo từ chối API. Kiểm tra khóa và quyền IP.'
+            : 'Brevo trả mã ' + code + '. Kiểm tra nhật ký và địa chỉ gửi.',
+    };
+  } catch {
+    return {
+      status: letter ? 'unknown' : 'failed',
+      message: 'Không nhận được xác nhận từ Brevo. Hãy kiểm tra nhật ký trước khi gửi lại.',
+    };
+  }
+}
 export async function verifyMail() {
+  const key = apiKey();
+  if (key) return brevo(key);
   const smtp = transport();
   if (!smtp)
     return { status: 'dry_run', message: 'Chưa bật gửi thật. Kiểm tra SMTP_HOST, SMTP_USER và SMTP_PASS.' };
@@ -169,7 +223,7 @@ export async function verifyMail() {
   } catch (err) {
     return { status: 'failed', message: describe(err) };
   } finally {
-    smtp.close();
+    smtp?.close();
   }
 }
 export async function sendParentReportEmail(params: {
@@ -181,8 +235,9 @@ export async function sendParentReportEmail(params: {
 }) {
   const { reportId, recipientEmail, subject, html, deliveryKey } = params;
   if (!validMailbox(recipientEmail)) return { status: 'failed', errorMessage: 'Email không hợp lệ.' };
-  const smtp = transport();
-  if (!smtp) {
+  const key = apiKey();
+  const smtp = key ? null : transport();
+  if (!key && !smtp) {
     await prisma.emailLog.create({ data: { reportId, recipientEmail, subject, status: 'dry_run' } });
     return { status: 'dry_run' };
   }
@@ -204,22 +259,28 @@ export async function sendParentReportEmail(params: {
   let status = 'sent',
     errorMessage: string | undefined;
   try {
-    const result = await smtp.sendMail({
-      from: process.env.SMTP_FROM?.trim() || 'SAT Thu Khoa Duc An <noreply@satducan.vn>',
-      to: recipientEmail,
-      subject,
-      html,
-    });
-    if (!result.accepted.length) {
-      status = 'failed';
-      errorMessage = 'SMTP không chấp nhận người nhận.';
+    if (key) {
+      const receipt = await brevo(key, { recipientEmail, subject, html });
+      status = receipt.status;
+      errorMessage = receipt.message || undefined;
+    } else if (smtp) {
+      const result = await smtp.sendMail({
+        from: process.env.SMTP_FROM?.trim() || 'SAT Thu Khoa Duc An <noreply@satducan.vn>',
+        to: recipientEmail,
+        subject,
+        html,
+      });
+      if (!result.accepted.length) {
+        status = 'failed';
+        errorMessage = 'SMTP không chấp nhận người nhận.';
+      }
     }
   } catch (err) {
     const e = err as { responseCode?: number; code?: string; command?: string };
     status = e.responseCode || e.command === 'CONN' || e.code === 'EAUTH' ? 'failed' : 'unknown';
     errorMessage = describe(err);
   } finally {
-    smtp.close();
+    smtp?.close();
   }
   await prisma.emailLog.update({ where: { id }, data: { status, errorMessage, sentAt: new Date() } });
   return { status, errorMessage };

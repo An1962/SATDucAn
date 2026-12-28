@@ -768,6 +768,13 @@ export function Landing({
       </section>
 
       {/* SECTION 6: PROGRAMS & TUITION (VI vs EN) */}
+      {lang==='vi'&&items.length>0&&<section aria-label="Thông tin lớp học" className="mx-auto max-w-6xl px-4 pb-12 sm:px-6">
+        <div className="grid gap-4 md:grid-cols-3">{items.map((block,i)=><article key={i} className="rounded-2xl border border-blue-100 bg-white p-6 shadow-sm">
+          <div className="mb-4 h-1 w-10 rounded bg-[#FFD700]"/>
+          <h3 className="text-xl font-bold text-[#003366]">{block.title}</h3>
+          <p className="mt-2 whitespace-pre-line leading-7 text-slate-700">{block.body}</p>
+        </article>)}</div>
+      </section>}
       <section id="programs" className="border-y border-[#dbeafe] bg-white py-14 sm:py-20">
         <div className="mx-auto max-w-6xl px-4 sm:px-6">
           <div className="max-w-3xl">

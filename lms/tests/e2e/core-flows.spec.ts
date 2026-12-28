@@ -28,7 +28,8 @@ test('Public login leads only to the student portal, including on mobile', async
   await page.setViewportSize({ width: 375, height: 760 });
   await page.goto('/');
   await expect(page.locator('a[href*="noi-bo"], a[href*="/admin"]')).toHaveCount(0);
-  await page.getByRole('link', { name: 'Đăng nhập' }).click();
+  await expect(page.getByRole('link', { name: /Quản trị|Admin|Trợ giảng/i })).toHaveCount(0);
+  await page.getByRole('link', { name: 'Đăng nhập LMS', exact: true }).click();
   await expect(page).toHaveURL(/\/login$/);
   await expect(page.getByRole('heading', { name: 'Đăng nhập học sinh' })).toBeVisible();
   expect(await page.content()).not.toContain(staffPath);
@@ -468,6 +469,60 @@ test('Class deadline, student submission, saved marks and private parent updates
     const live = await (await page.request.get('/api/' + path + '/gradebook?sessionId=new')).json();
     expect(live.scoresMap[first.id][task.id].manualScore).toBeNull();
     expect((await load()).scoresMap[first.id][task.id].manualScore).toBe(9);
+  } finally {
+    await student.close();
+  }
+});
+test('TA inspects timing, solutions and wrong answers on a class webtest', async ({
+  page,
+  browser,
+  baseURL,
+}) => {
+  test.skip(process.env.E2E_DRY_RUN !== '1', 'Dedicated local QA only');
+  test.setTimeout(90000);
+  await login(page, 'ta');
+  const post = async (path: string, data: object) => {
+    const result = await page.request.post('/api/' + path, { data });
+    expect(result.ok(), path).toBeTruthy();
+    return result.json();
+  };
+  const title = 'QA Review ' + Date.now();
+  const { exam } = await post('exams/import', {
+    title,
+    section: 'math',
+    bank: { questions: [{ type: 'spr', stem: 'Solve $x+2=6$', correct: '4', explAnswer: 'Subtract two.' }] },
+  });
+  const { classes } = await (await page.request.get('/api/classes')).json();
+  const cls = classes.find((c: { members: { user: { email: string } }[] }) =>
+    c.members.some((m) => m.user.email === credentials('student').email),
+  );
+  const { assignment } = await post('assignments', {
+    classId: cls.id,
+    taskType: 'webtest',
+    title,
+    examId: exam.id,
+  });
+  const student = await browser.newPage({ baseURL });
+  try {
+    await login(student, 'student');
+    const { attempt, runnerPayload } = await (
+      await student.request.post('/api/attempts', { data: { assignmentId: assignment.id } })
+    ).json();
+    const q = runnerPayload.questions[0].id;
+    const graded = await student.request.post('/api/attempts/' + attempt.id, {
+      data: { elapsedSec: 18, userAnswers: { [q]: '7' }, timeByQuestion: { [q]: 17 } },
+    });
+    expect(graded.ok()).toBeTruthy();
+    await page.goto('/ta/assignments?classId=' + cls.id);
+    await page.getByPlaceholder('Tìm bài, tên hoặc email').fill(title);
+    await page.getByRole('button', { name: 'Xem bài làm' }).click();
+    const dialog = page.getByRole('dialog');
+    await expect(dialog).toContainText('Sai · 17 giây');
+    await expect(dialog.locator('.katex').first()).toBeVisible();
+    await dialog.getByText('Lời giải', { exact: true }).click();
+    await expect(dialog.getByText('Subtract two.')).toBeVisible();
+    await page.keyboard.press('Escape');
+    await expect(dialog).toBeHidden();
   } finally {
     await student.close();
   }

@@ -10,7 +10,6 @@ export default function LoginPage() {
       placeholder="hocvien@example.com"
       endpoint="/api/auth/login"
       destination="/student"
-      allowRoleSwitch
     />
   );
 }

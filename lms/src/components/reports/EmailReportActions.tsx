@@ -9,7 +9,7 @@ type Result = {
   errorMessage?: string;
 };
 export const labels: Record<string, string> = {
-  sent: 'SMTP đã nhận',
+  sent: 'Máy chủ đã nhận',
   sending: 'Đang gửi',
   failed: 'Gửi lỗi',
   unknown: 'Chưa xác nhận',
@@ -115,7 +115,7 @@ export function EmailReportActions({
             data.status === 'dry_run'
               ? 'Đã chạy DRY_RUN. Không có thư nào được gửi.'
               : data.status === 'sent'
-                ? 'SMTP đã nhận thư thử tới ' + testEmail
+                ? 'Máy chủ đã nhận thư thử tới ' + testEmail
                 : data.errorMessage || 'Chưa xác nhận được thư thử.',
           );
           onRefresh?.();

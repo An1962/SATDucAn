@@ -18,12 +18,14 @@ const args = {
   deliveryKey: 'mock-delivery',
 };
 beforeEach(() => {
+  vi.stubEnv('BREVO_API_KEY', '');
   vi.stubEnv('E2E_DRY_RUN', '0');
   vi.stubEnv('SMTP_HOST', 'mock.invalid');
   vi.stubEnv('SMTP_USER', 'mock');
   vi.stubEnv('SMTP_PASS', 'mock');
 });
 afterEach(() => {
+  vi.unstubAllGlobals();
   vi.unstubAllEnvs();
   vi.resetAllMocks();
 });
@@ -52,5 +54,22 @@ it('keeps ambiguous delivery out of automatic retries', async () => {
 it('never attempts real delivery with incomplete configuration', async () => {
   vi.stubEnv('SMTP_USER', '');
   expect((await sendParentReportEmail(args)).status).toBe('dry_run');
+  expect(out.sendMail).not.toHaveBeenCalled();
+});
+
+it('uses Brevo API without duplicate SMTP fallback, even on timeout', async () => {
+  vi.stubEnv('BREVO_API_KEY', 'mock-only');
+  vi.stubEnv('BREVO_FROM', 'QA <qa@example.invalid>');
+  const send = vi
+    .fn()
+    .mockResolvedValueOnce(Response.json({}))
+    .mockResolvedValueOnce(Response.json({ messageId: 'sample' }))
+    .mockRejectedValueOnce(new Error('timeout'));
+  vi.stubGlobal('fetch', send);
+  expect((await verifyMail()).status).toBe('ready');
+  expect(send.mock.calls[0][1].method).toBe('GET');
+  expect((await sendParentReportEmail(args)).status).toBe('sent');
+  expect(JSON.parse(send.mock.calls[1][1].body).to).toEqual([{ email: args.recipientEmail }]);
+  expect((await sendParentReportEmail(args)).status).toBe('unknown');
   expect(out.sendMail).not.toHaveBeenCalled();
 });
