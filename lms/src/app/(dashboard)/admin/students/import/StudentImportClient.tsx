@@ -21,7 +21,7 @@ Lê Thảo Vy,vy.le@student.vn,0902000222,0912000222,phuhuynh.vy@gmail.com,SAT T
 
 export function StudentImportClient({ admin }: { admin: boolean }) {
   const [parents, mode] = useState(false),
-    [preferLatestParent, setPreferLatestParent] = useState(false),
+    [preferLatestParent, setPreferLatestParent] = useState(true),
     [url, link] = useState(''),
     [auto, toggle] = useState(false),
     [connected, connect] = useState(false);

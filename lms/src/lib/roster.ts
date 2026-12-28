@@ -225,51 +225,61 @@ export function reconcileContactsSmart(students: Row[], parents: Row[], preferLa
     add(s.email, s.phone, byEmail);
   }
 
-  // Track which student phones have multiple distinct parent emails
-  const families = new Map<string, Set<string>>();
+  // Track which student phones have multiple distinct parent emails.
+  // If a student has at least one parent_email distinct from their own student email,
+  // ignore rows where parent_email accidentally repeats the student's own email.
+  const allParentEmailsByKey = new Map<string, Set<string>>();
+  const distinctParentEmailsByKey = new Map<string, Set<string>>();
   for (const row of parents) {
     const p = parseContact(row);
-    add(p.phone, p.parent_email, families);
+    const key = p.phone || p.email;
+    if (!key || !p.parent_email) continue;
+    add(key, p.parent_email, allParentEmailsByKey);
+    const studentEmails = byPhone.get(p.phone);
+    const isSameAsStudent =
+      (p.email && p.parent_email === p.email) || (studentEmails && studentEmails.has(p.parent_email));
+    if (!isSameAsStudent) {
+      add(key, p.parent_email, distinctParentEmailsByKey);
+    }
   }
   const multiParentPhones = new Set<string>();
-  for (const [k, v] of families.entries()) {
-    if (v.size > 1) multiParentPhones.add(k);
+  for (const [k, allSet] of allParentEmailsByKey.entries()) {
+    const effective = distinctParentEmailsByKey.get(k)?.size ? distinctParentEmailsByKey.get(k)! : allSet;
+    if (effective.size > 1) multiParentPhones.add(k);
   }
 
-  // If preferLatestParent is true, pick the best parent row per student key by:
+  // Pick the best parent row per student key by:
   // 1) valid parent_email -> 2) parent_email distinct from student's own email -> 3) newest Timestamp -> 4) later row index
   const bestByKey = new Map<
     string,
     { idx: number; hasEmail: number; isDistinctParentEmail: number; ts: number }
   >();
-  if (preferLatestParent) {
-    parents.forEach((row, idx) => {
-      const p = parseContact(row);
-      const key = p.phone || p.email;
-      if (!key) return;
-      if (!p.parent_email && !p.parent_phone && !p.parent_name) return;
+  parents.forEach((row, idx) => {
+    const p = parseContact(row);
+    const key = p.phone || p.email;
+    if (!key) return;
+    if (!p.parent_email && !p.parent_phone && !p.parent_name) return;
 
-      const emails = byPhone.get(p.phone);
-      const studentEmail = p.email || (emails?.size === 1 ? [...emails][0] : '');
-      const hasEmail = p.parent_email && p.parent_email.includes('@') ? 1 : 0;
-      const isDistinctParentEmail =
-        hasEmail && (!studentEmail || p.parent_email.toLowerCase() !== studentEmail.toLowerCase()) ? 1 : 0;
-      const ts = parseRowTimestamp(row);
+    const emails = byPhone.get(p.phone);
+    const studentEmail = p.email || (emails?.size === 1 ? [...emails][0] : '');
+    const hasEmail = p.parent_email && p.parent_email.includes('@') ? 1 : 0;
+    const isDistinctParentEmail =
+      hasEmail && (!studentEmail || p.parent_email.toLowerCase() !== studentEmail.toLowerCase()) ? 1 : 0;
+    const ts = parseRowTimestamp(row);
 
-      const prev = bestByKey.get(key);
-      const isBetter =
-        !prev ||
-        hasEmail > prev.hasEmail ||
-        (hasEmail === prev.hasEmail && isDistinctParentEmail > prev.isDistinctParentEmail) ||
-        (hasEmail === prev.hasEmail &&
-          isDistinctParentEmail === prev.isDistinctParentEmail &&
-          (ts > prev.ts || (ts === prev.ts && idx > prev.idx)));
+    const prev = bestByKey.get(key);
+    const isBetter =
+      !prev ||
+      hasEmail > prev.hasEmail ||
+      (hasEmail === prev.hasEmail && isDistinctParentEmail > prev.isDistinctParentEmail) ||
+      (hasEmail === prev.hasEmail &&
+        isDistinctParentEmail === prev.isDistinctParentEmail &&
+        (ts > prev.ts || (ts === prev.ts && idx > prev.idx)));
 
-      if (isBetter) {
-        bestByKey.set(key, { idx, hasEmail, isDistinctParentEmail, ts });
-      }
-    });
-  }
+    if (isBetter) {
+      bestByKey.set(key, { idx, hasEmail, isDistinctParentEmail, ts });
+    }
+  });
 
   let identityConflicts = 0;
   const pairs: Array<{ row: Row; conflict: boolean; skippedOlder: boolean }> = [];
@@ -293,9 +303,16 @@ export function reconcileContactsSmart(students: Row[], parents: Row[], preferLa
 
     if (identityConflict) identityConflicts++;
 
-    const multiParentConflict = !preferLatestParent && multiParentPhones.has(p.phone);
+    const hasDistinctParent = Boolean(key && (distinctParentEmailsByKey.get(key)?.size || 0) > 0);
+    const isSelfEmailRow = Boolean(
+      hasDistinctParent &&
+        p.parent_email &&
+        ((email && p.parent_email === email) || (emails && emails.has(p.parent_email))),
+    );
+    const multiParentConflict = !preferLatestParent && Boolean(key && multiParentPhones.has(key));
     const chosenIdx = key ? bestByKey.get(key)?.idx : undefined;
-    const skippedOlder = preferLatestParent && Boolean(key) && chosenIdx !== undefined && chosenIdx !== idx;
+    const skippedOlder =
+      isSelfEmailRow || (preferLatestParent && Boolean(key) && chosenIdx !== undefined && chosenIdx !== idx);
 
     pairs.push({
       row: email && !p.email ? { studentemail: email, ...row } : row,
@@ -305,7 +322,7 @@ export function reconcileContactsSmart(students: Row[], parents: Row[], preferLa
   });
 
   return {
-    pairs: preferLatestParent ? pairs.filter((p) => !p.skippedOlder) : pairs,
+    pairs: pairs.filter((p) => !p.skippedOlder),
     identityConflicts,
     multiParentCount: multiParentPhones.size,
   };
@@ -316,17 +333,21 @@ export function enrichStudentsWithParents(students: Row[], parents: Row[]): Row[
   const candidates = parents.map(parseContact).filter((p) => p.parent_email && p.parent_email.includes('@'));
   return students.map((row) => {
     const s = parseContact(row);
-    if (s.parent_email) return row;
-    const matches = candidates.filter(
+    if (s.parent_email && (!s.email || s.parent_email !== s.email)) return row;
+    const rawMatches = candidates.filter(
       (p) => (s.phone && p.phone === s.phone) || (s.email && p.email === s.email),
     );
     if (
-      matches.some(
+      rawMatches.some(
         (p) => (s.email && p.email && p.email !== s.email) || (s.phone && p.phone && p.phone !== s.phone),
-      ) ||
-      new Set(matches.map((p) => p.parent_email)).size !== 1
+      )
     )
       return row;
+    const distinctMatches = s.email
+      ? rawMatches.filter((p) => p.parent_email.toLowerCase() !== s.email.toLowerCase())
+      : rawMatches;
+    const matches = distinctMatches.length > 0 ? distinctMatches : rawMatches;
+    if (new Set(matches.map((p) => p.parent_email)).size !== 1) return row;
     const hit = matches[matches.length - 1];
     return {
       ...row,

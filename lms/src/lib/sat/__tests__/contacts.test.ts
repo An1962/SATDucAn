@@ -73,4 +73,10 @@ it('prefers newer Timestamp and distinct parent email even when older row appear
   expect(res.pairs).toHaveLength(1);
   expect(res.pairs[0].conflict).toBe(false);
   expect(parseContact(res.pairs[0].row).parent_email).toBe('parent.real@example.invalid');
+
+  // Even when preferLatestParent is false, a row repeating the student's own email must not conflict with a distinct parent email
+  const resStrict = reconcileContactsSmart([student], [newerParentRow, olderStudentEmailRow], false);
+  expect(resStrict.pairs).toHaveLength(1);
+  expect(resStrict.pairs[0].conflict).toBe(false);
+  expect(parseContact(resStrict.pairs[0].row).parent_email).toBe('parent.real@example.invalid');
 });

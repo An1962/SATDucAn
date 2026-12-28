@@ -99,7 +99,7 @@ export async function POST(req: NextRequest) {
         if (!settings.id)
           return NextResponse.json({ error: 'Admin cần liên kết Google Sheets trước.' }, { status: 400 });
         const sheets = await contactWorkbook(settings.id);
-        const preferLatest = !automatic && body.preferLatestParent === true;
+        const preferLatest = body.preferLatestParent !== false;
         preferLatestParent = preferLatest;
         if (!automatic && !parents && body.targetClass) {
           const group = await prisma.class.findFirst({
@@ -202,7 +202,15 @@ export async function POST(req: NextRequest) {
         fail('Kiểm tra email học sinh và phụ huynh.');
         continue;
       }
-      const existingUser = matchContact(people, email, phone);
+      let existingUser = matchContact(people, email, phone);
+      if (existingUser === 'conflict' && parents && phone) {
+        const phoneHits = people.filter(
+          (u) => u.role === 'student' && parseContact({ phone: u.phone }).phone === phone,
+        );
+        if (phoneHits.length === 1) {
+          existingUser = phoneHits[0];
+        }
+      }
       if (typeof existingUser === 'string') {
         fail('Email hoặc SĐT trùng nhiều hồ sơ hay mâu thuẫn. Cần kiểm tra thủ công.');
         continue;
