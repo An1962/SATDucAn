@@ -28,6 +28,7 @@ const STAFF_GROUPS: NavGroup[] = [
       { href: '/admin/qa', label: 'Hỏi đáp & Báo lỗi' },
       { href: '/admin/courses', label: 'Khóa học' },
       { href: '/admin/exams', label: 'Ngân hàng đề' },
+      { href: '/admin/vocab', label: 'Bộ từ vựng SAT' },
       { href: '/admin/instructors', label: 'Giảng viên', adminOnly: true },
     ],
   },
@@ -39,6 +40,7 @@ const STAFF_GROUPS: NavGroup[] = [
       { href: '/admin/students/import', label: 'Nhập Excel & Google Sheets' },
       { href: '/ta/reports', label: 'Báo cáo Phụ huynh' },
       { href: '/admin/analytics', label: 'Thống kê trung tâm', adminOnly: true },
+      { href: '/admin/go-live', label: 'Go-Live & Hướng dẫn', adminOnly: true },
     ],
   },
 ];

@@ -531,3 +531,62 @@ model VocabEntry {
   createdAt DateTime @default(now())
   @@unique([userId, word])
 }
+
+model VocabSet {
+  id String @id @default(cuid())
+  title String
+  description String @default("")
+  classId String? @map("class_id")
+  courseId String? @map("course_id")
+  wordsJson String @default("[]") @map("words_json")
+  createdBy String @map("created_by")
+  createdAt DateTime @default(now()) @map("created_at")
+
+  @@index([classId])
+  @@index([courseId])
+  @@map("vocab_sets")
+}
+
+model VocabSetProgress {
+  id String @id @default(cuid())
+  setId String @map("set_id")
+  userId String @map("user_id")
+  masteredWordsJson String @default("[]") @map("mastered_words_json")
+  quizBestScore Int @default(0) @map("quiz_best_score")
+  completedAt DateTime? @map("completed_at")
+  updatedAt DateTime @updatedAt @map("updated_at")
+
+  @@unique([setId, userId])
+  @@index([userId])
+  @@map("vocab_set_progress")
+}
+
+model TuitionPayment {
+  id String @id @default(cuid())
+  studentId String @map("student_id")
+  classId String? @map("class_id")
+  periodLabel String @map("period_label")
+  amountVnd Int @default(0) @map("amount_vnd")
+  status String @default("paid") // paid | partial | pending
+  paidAt DateTime? @map("paid_at")
+  dueAt DateTime? @map("due_at")
+  note String @default("")
+  createdBy String @map("created_by")
+  createdAt DateTime @default(now()) @map("created_at")
+
+  @@index([studentId, createdAt])
+  @@map("tuition_payments")
+}
+
+model CareNote {
+  id String @id @default(cuid())
+  studentId String @map("student_id")
+  channel String @default("zalo") // zalo | phone | email | meeting | other
+  content String
+  createdBy String @map("created_by")
+  createdByName String @default("") @map("created_by_name")
+  createdAt DateTime @default(now()) @map("created_at")
+
+  @@index([studentId, createdAt])
+  @@map("care_notes")
+}

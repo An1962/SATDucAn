@@ -2,6 +2,7 @@
 
 import Link from 'next/link';
 import { useEffect, useState } from 'react';
+import { StudentCrmTab } from '@/components/admin/StudentCrmTab';
 
 interface StudentDetail {
   id: string;
@@ -50,6 +51,7 @@ const TABS = [
   { key: 'courses', label: '2. Khóa học sở hữu' },
   { key: 'classes', label: '3. Lớp học' },
   { key: 'history', label: '4. Lịch sử học & Điểm' },
+  { key: 'crm', label: '5. Học phí & Chăm sóc PH' },
 ] as const;
 
 export function StudentDetailClient({ studentId }: { studentId: string }) {
@@ -602,6 +604,8 @@ export function StudentDetailClient({ studentId }: { studentId: string }) {
               </div>
             </div>
           )}
+
+          {tab === 'crm' && <StudentCrmTab studentId={studentId} />}
         </div>
       </div>
     </div>
