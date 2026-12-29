@@ -40,6 +40,26 @@ export function AdminClassesClient() {
     [auto, setAuto] = useState(true),
     [posting, post] = useState(false);
   const [statusMsg, setStatusMsg] = useState('');
+  const [reminding, setReminding] = useState(false);
+
+  async function handleRemindClass() {
+    if (!selectedClassId || reminding) return;
+    setReminding(true);
+    setStatusMsg('');
+    try {
+      const res = await fetch(`/api/classes/${selectedClassId}/remind`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ sendEmail: true }),
+      });
+      const data = await res.json().catch(() => ({}));
+      setStatusMsg(data.message || data.error || 'Đã gửi nhắc bài.');
+    } catch {
+      setStatusMsg('Không kết nối được máy chủ khi gửi nhắc bài.');
+    } finally {
+      setReminding(false);
+    }
+  }
 
   // Create class form
   const [className, setClassName] = useState('');
@@ -220,7 +240,7 @@ export function AdminClassesClient() {
         )}
       </div>
 
-      <div className="bar">
+      <div className="bar flex-wrap">
         <b>Quản lý nhóm</b>
         <select
           value={selectedClassId}
@@ -234,6 +254,24 @@ export function AdminClassesClient() {
             </option>
           ))}
         </select>
+        {selectedClassId && (
+          <div className="flex flex-wrap items-center gap-2 ml-auto">
+            <button
+              type="button"
+              onClick={handleRemindClass}
+              disabled={reminding}
+              className="px-3 py-1.5 rounded-lg bg-amber-500 hover:bg-amber-600 text-white text-xs font-black shadow-sm cursor-pointer disabled:opacity-50"
+            >
+              {reminding ? 'Đang nhắc...' : 'Nhắc BTVN lớp này (1-click)'}
+            </button>
+            <Link
+              href={`/admin/review-slides?classId=${selectedClassId}`}
+              className="px-3 py-1.5 rounded-lg bg-[#003366] hover:bg-[#004488] text-[#FFD700] text-xs font-black shadow-sm"
+            >
+              Trình chiếu chữa bài →
+            </Link>
+          </div>
+        )}
       </div>
       {selectedClassId && (
         <ClassPlan

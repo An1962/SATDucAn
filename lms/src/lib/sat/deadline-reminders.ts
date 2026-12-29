@@ -20,19 +20,25 @@ export interface DeadlineReminderSummary {
 export async function runDeadlineReminders(options?: {
   now?: Date;
   sendEmail?: boolean;
+  classId?: string;
+  horizonHours?: number;
+  manual?: boolean;
 }): Promise<DeadlineReminderSummary> {
   const now = options?.now ?? new Date();
-  const horizon = new Date(now.getTime() + 24 * 3600 * 1000);
+  const isManual = Boolean(options?.manual);
+  const horizonHours = options?.horizonHours ?? (isManual ? 168 : 24);
+  const horizon = new Date(now.getTime() + horizonHours * 3600 * 1000);
   const wantEmail = options?.sendEmail ?? process.env.CRON_SEND_EMAIL === '1';
   const canEmail = wantEmail && mailStatus().mode !== 'dry_run';
+  const classFilter = options?.classId ? { classId: options.classId } : {};
 
   // Collect upcoming deadlines from both ClassTask (class-level scheduled deadlines) and Assignment.dueAt
   const [classTasks, directAssignments] = await Promise.all([
     prisma.classTask.findMany({
-      where: { deadline: { gt: now, lte: horizon } },
+      where: { ...classFilter, deadline: { gt: now, lte: horizon } },
     }),
     prisma.assignment.findMany({
-      where: { dueAt: { gt: now, lte: horizon } },
+      where: { ...classFilter, dueAt: { gt: now, lte: horizon } },
       select: { id: true, classId: true, title: true, taskType: true, dueAt: true },
     }),
   ]);
@@ -49,7 +55,7 @@ export async function runDeadlineReminders(options?: {
   // Merge unique (classId, assignmentId) pairs, preferring ClassTask deadline if both exist
   const upcoming = new Map<
     string,
-    { classId: string; assignmentId: string; title: string; taskType: string; deadline: Date }
+    { classId: string; assignmentId: string; title: string; taskType: string; deadline: Date | null }
   >();
 
   for (const a of directAssignments) {
@@ -74,6 +80,30 @@ export async function runDeadlineReminders(options?: {
     });
   }
 
+  // For manual 1-click reminder on a class, if no assignments have explicit deadlines in window,
+  // fallback to recent active assignments of that class (last 14 days) so TA can remind unsubmitted students.
+  if (isManual && options?.classId && upcoming.size === 0) {
+    const recentCutoff = new Date(now.getTime() - 14 * 24 * 3600 * 1000);
+    const recentAssignments = await prisma.assignment.findMany({
+      where: {
+        classId: options.classId,
+        createdAt: { gte: recentCutoff },
+      },
+      select: { id: true, classId: true, title: true, taskType: true, dueAt: true },
+      orderBy: { createdAt: 'desc' },
+      take: 5,
+    });
+    for (const a of recentAssignments) {
+      upcoming.set(`${a.classId}:${a.id}`, {
+        classId: a.classId,
+        assignmentId: a.id,
+        title: a.title,
+        taskType: a.taskType,
+        deadline: a.dueAt,
+      });
+    }
+  }
+
   const tasks = [...upcoming.values()];
   if (!tasks.length) {
     return {
@@ -87,6 +117,10 @@ export async function runDeadlineReminders(options?: {
 
   const classIds = [...new Set(tasks.map((t) => t.classId))];
   const assignmentIds = [...new Set(tasks.map((t) => t.assignmentId))];
+
+  const dedupeSince = isManual
+    ? new Date(now.getTime() - 2 * 3600 * 1000)
+    : new Date(now.getTime() - 48 * 3600 * 1000);
 
   const [members, completedAttempts, existingNotifs] = await Promise.all([
     prisma.classMember.findMany({
@@ -107,7 +141,7 @@ export async function runDeadlineReminders(options?: {
     prisma.notification.findMany({
       where: {
         type: 'deadline',
-        createdAt: { gte: new Date(now.getTime() - 48 * 3600 * 1000) },
+        createdAt: { gte: dedupeSince },
       },
       select: { userId: true, title: true, link: true },
     }),
@@ -121,20 +155,28 @@ export async function runDeadlineReminders(options?: {
   let skippedDuplicates = 0;
 
   for (const task of tasks) {
-    const window = classifyReminderWindow(task.deadline, now);
-    if (!window) continue;
+    const window = !isManual && task.deadline ? classifyReminderWindow(task.deadline, now) : null;
+    if (!isManual && !window) continue;
 
     const link =
       task.taskType === 'webtest' ? `/exam/${task.assignmentId}` : `/student?task=${task.assignmentId}`;
-    const title = `[Nhắc hạn ${window}] ${task.title}`;
-    const dueLabel = task.deadline.toLocaleString('vi-VN', {
-      day: '2-digit',
-      month: '2-digit',
-      hour: '2-digit',
-      minute: '2-digit',
-      timeZone: 'Asia/Ho_Chi_Minh',
-    });
-    const body = `Bài "${task.title}" sắp hết hạn lúc ${dueLabel} (còn dưới ${window}). Hãy hoàn thành sớm để tránh quá hạn nhé!`;
+    const title = isManual
+      ? `[Nhắc BTVN trước giờ học] ${task.title}`
+      : `[Nhắc hạn ${window}] ${task.title}`;
+    const dueLabel = task.deadline
+      ? task.deadline.toLocaleString('vi-VN', {
+          day: '2-digit',
+          month: '2-digit',
+          hour: '2-digit',
+          minute: '2-digit',
+          timeZone: 'Asia/Ho_Chi_Minh',
+        })
+      : null;
+    const body = isManual
+      ? dueLabel
+        ? `Trợ giảng nhắc bạn hoàn thành bài "${task.title}" (hạn nộp ${dueLabel}) trước giờ học nhé!`
+        : `Trợ giảng nhắc bạn hoàn thành bài "${task.title}" trước giờ học nhé!`
+      : `Bài "${task.title}" sắp hết hạn lúc ${dueLabel} (còn dưới ${window}). Hãy hoàn thành sớm để tránh quá hạn nhé!`;
 
     const classStudents = members.filter((m) => m.classId === task.classId);
     for (const student of classStudents) {

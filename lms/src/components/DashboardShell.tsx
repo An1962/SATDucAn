@@ -27,6 +27,7 @@ const STAFF_GROUPS: NavGroup[] = [
     title: 'Nội dung & Đề thi',
     items: [
       { href: '/admin/qa', label: 'Hỏi đáp & Báo lỗi' },
+      { href: '/admin/review-slides', label: 'Trình chiếu chữa bài' },
       { href: '/admin/courses', label: 'Khóa học' },
       { href: '/admin/exams', label: 'Ngân hàng đề' },
       { href: '/admin/vocab', label: 'Bộ từ vựng SAT' },

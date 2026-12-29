@@ -120,7 +120,27 @@ export function GradebookClient({ classId }: { classId: string }) {
   );
   const [scoresDraft, setScoresDraft] = useState<Record<string, Record<string, ScoreCell>>>({});
   const [saving, setSaving] = useState(false);
+  const [reminding, setReminding] = useState(false);
   const [statusMsg, setStatusMsg] = useState('');
+
+  async function handleRemindClass() {
+    if (reminding) return;
+    setReminding(true);
+    setStatusMsg('');
+    try {
+      const res = await fetch(`/api/classes/${classId}/remind`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ sendEmail: true }),
+      });
+      const data = await res.json().catch(() => ({}));
+      setStatusMsg(data.message || data.error || 'Đã gửi thông báo nhắc bài.');
+    } catch {
+      setStatusMsg('Mất kết nối khi gửi nhắc BTVN.');
+    } finally {
+      setReminding(false);
+    }
+  }
 
   useEffect(() => {
     fetch('/api/classes')
@@ -370,7 +390,7 @@ export function GradebookClient({ classId }: { classId: string }) {
           </p>
         </div>
 
-        <div className="flex items-center gap-2">
+        <div className="flex flex-wrap items-center gap-2">
           <select
             disabled={saving}
             value={classId}
@@ -386,6 +406,15 @@ export function GradebookClient({ classId }: { classId: string }) {
               </option>
             ))}
           </select>
+
+          <button
+            type="button"
+            onClick={handleRemindClass}
+            disabled={reminding || !students.length}
+            className="px-3.5 py-2.5 rounded-lg bg-amber-500 hover:bg-amber-600 text-white font-black text-xs shadow cursor-pointer disabled:opacity-50"
+          >
+            {reminding ? 'Đang nhắc...' : 'Nhắc BTVN lớp này'}
+          </button>
 
           <button
             onClick={handleSaveAll}

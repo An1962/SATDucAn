@@ -142,6 +142,12 @@ export function StudentDetailClient({ studentId }: { studentId: string }) {
           </Link>
           <div className="flex items-center gap-3 mt-1">
             <h1 className="text-2xl font-black text-slate-900">{student.fullName}</h1>
+            <Link
+              href={`/admin/students/${studentId}/end-report`}
+              className="px-3 py-1.5 rounded-lg bg-[#003366] hover:bg-[#004488] text-[#FFD700] text-xs font-black shadow-sm"
+            >
+              Báo cáo Tổng kết PDF
+            </Link>
             <a className="quiet" href={'/api/admin/history?studentId=' + studentId}>
               Xuất báo cáo tổng hợp cả khóa (.xlsx)
             </a>

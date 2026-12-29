@@ -1,4 +1,5 @@
 'use client';
+import Link from 'next/link';
 import { useEffect, useState } from 'react';
 import { MathContent } from '@/components/MathContent';
 import { hot } from '@/lib/workflow';
@@ -114,7 +115,15 @@ export function QA() {
   }
   return (
     <div className="space-y-4">
-      <h1 className="text-2xl font-bold">Hỏi đáp & báo lỗi</h1>
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <h1 className="text-2xl font-bold">Hỏi đáp &amp; báo lỗi</h1>
+        <Link
+          href="/admin/review-slides"
+          className="px-4 py-2 rounded-lg bg-[#003366] hover:bg-[#004488] text-[#FFD700] text-xs font-black shadow-sm transition"
+        >
+          Trình chiếu chữa bài (Top câu hỏi/sai) →
+        </Link>
+      </div>
       <div className="bar">
         <button className={grouped ? 'action' : 'quiet'} onClick={() => group(true)}>
           Câu được hỏi nhiều
