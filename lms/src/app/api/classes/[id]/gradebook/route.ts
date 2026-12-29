@@ -4,12 +4,15 @@ import { emptyMark, type Book } from '@/lib/sat/marks';
 import { NextRequest, NextResponse } from 'next/server';
 import { prisma } from '@/lib/db';
 import { requireRole } from '@/lib/auth';
+import { assertClassAccess } from '@/lib/staff-scope';
 
 export async function GET(req: NextRequest, context: { params: Promise<{ id: string }> }) {
   const auth = await requireRole(['admin', 'ta']);
   if (auth.error) return auth.error;
 
   const { id: classId } = await context.params;
+  const denied = await assertClassAccess(auth.user, classId);
+  if (denied) return denied;
   const sessionIdParam = req.nextUrl.searchParams.get('sessionId');
 
   if (req.nextUrl.searchParams.has('history')) {
@@ -200,6 +203,8 @@ export async function POST(req: NextRequest, context: { params: Promise<{ id: st
   if (auth.error) return auth.error;
 
   const { id: classId } = await context.params;
+  const denied = await assertClassAccess(auth.user, classId);
+  if (denied) return denied;
   try {
     const body = await req.json();
     let sessionId = body?.sessionId ? String(body.sessionId) : null;

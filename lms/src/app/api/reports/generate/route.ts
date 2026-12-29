@@ -2,14 +2,24 @@ import { ReportConflict, createParentReportRecord } from '@/lib/sat/report-build
 import { NextRequest, NextResponse } from 'next/server';
 import { prisma } from '@/lib/db';
 import { requireRole } from '@/lib/auth';
+import { assertClassAccess, getTaAssignedClassIds } from '@/lib/staff-scope';
 
 export async function GET(req: NextRequest) {
   const auth = await requireRole(['admin', 'ta']);
   if (auth.error) return auth.error;
 
   const classId = req.nextUrl.searchParams.get('classId');
+  if (classId) {
+    const denied = await assertClassAccess(auth.user, classId);
+    if (denied) return denied;
+  }
+  let reportWhere: Record<string, unknown> = classId ? { classId } : {};
+  if (!classId && auth.user.role === 'ta') {
+    const allowedIds = await getTaAssignedClassIds(auth.user.id);
+    reportWhere = { classId: { in: allowedIds } };
+  }
   const reports = await prisma.parentReport.findMany({
-    where: classId ? { classId } : {},
+    where: reportWhere,
     select: {
       id: true,
       classId: true,
@@ -49,6 +59,8 @@ export async function POST(req: NextRequest) {
     if (!classId || !studentId) {
       return NextResponse.json({ error: 'Thiếu lớp học hoặc học sinh.' }, { status: 400 });
     }
+    const denied = await assertClassAccess(auth.user, classId);
+    if (denied) return denied;
 
     const member = await prisma.classMember.findFirst({
       where: { classId, userId: studentId, memberRole: 'student' },

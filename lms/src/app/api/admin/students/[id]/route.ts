@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from 'next/server';
 import bcrypt from 'bcryptjs';
 import { prisma } from '@/lib/db';
 import { requireRole } from '@/lib/auth';
+import { assertStudentAccess } from '@/lib/staff-scope';
 import { cleanPhone, cleanPhoneList, parseEmailList } from '@/lib/roster';
 
 export async function GET(_req: NextRequest, context: { params: Promise<{ id: string }> }) {
@@ -9,6 +10,8 @@ export async function GET(_req: NextRequest, context: { params: Promise<{ id: st
   if (auth.error) return auth.error;
 
   const { id } = await context.params;
+  const denied = await assertStudentAccess(auth.user, id);
+  if (denied) return denied;
   if (!(await prisma.user.count({ where: { id, role: 'student' } })))
     return NextResponse.json({ error: 'Không có học sinh này.' }, { status: 404 });
   const [student, allCourses, allClasses] = await Promise.all([
@@ -73,6 +76,8 @@ export async function PATCH(req: NextRequest, context: { params: Promise<{ id: s
   if (auth.error) return auth.error;
 
   const { id } = await context.params;
+  const denied = await assertStudentAccess(auth.user, id);
+  if (denied) return denied;
   if (!(await prisma.user.count({ where: { id, role: 'student' } })))
     return NextResponse.json({ error: 'Không có học sinh này.' }, { status: 404 });
   try {

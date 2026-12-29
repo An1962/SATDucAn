@@ -1,12 +1,15 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { prisma } from '@/lib/db';
 import { requireRole } from '@/lib/auth';
+import { assertClassAccess } from '@/lib/staff-scope';
 
 export async function GET(_req: NextRequest, context: { params: Promise<{ id: string }> }) {
   const auth = await requireRole(['admin', 'ta']);
   if (auth.error) return auth.error;
 
   const { id: classId } = await context.params;
+  const denied = await assertClassAccess(auth.user, classId);
+  if (denied) return denied;
   if (_req.nextUrl.searchParams.has('graded')) {
     const sessions = await prisma.studySession.findMany({
       where: { classId },
@@ -48,6 +51,8 @@ export async function POST(req: NextRequest, context: { params: Promise<{ id: st
   if (auth.error) return auth.error;
 
   const { id: classId } = await context.params;
+  const denied = await assertClassAccess(auth.user, classId);
+  if (denied) return denied;
   try {
     const body = await req.json();
     const topic = String(body?.topic || '').trim() || 'Buổi học SAT';

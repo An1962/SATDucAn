@@ -1,5 +1,6 @@
 import { prisma } from '@/lib/db';
 import { requireRole } from '@/lib/auth';
+import { assertClassAccess } from '@/lib/staff-scope';
 import { NextResponse } from 'next/server';
 type Context = { params: Promise<{ id: string }> };
 const invalid = (error: string) => NextResponse.json({ error }, { status: 400 });
@@ -7,6 +8,8 @@ export async function GET(req: Request, ctx: Context) {
   const auth = await requireRole(['admin', 'ta']);
   if (auth.error) return auth.error;
   const { id: classId } = await ctx.params;
+  const denied = await assertClassAccess(auth.user, classId);
+  if (denied) return denied;
   const [students, members, courses, grants, tasks, assignments, links] = await Promise.all([
     prisma.user.findMany({
       where: { role: 'student' },
@@ -74,6 +77,8 @@ export async function POST(req: Request, ctx: Context) {
   const auth = await requireRole(['admin', 'ta']);
   if (auth.error) return auth.error;
   const { id: classId } = await ctx.params;
+  const denied = await assertClassAccess(auth.user, classId);
+  if (denied) return denied;
   if (!(await prisma.class.count({ where: { id: classId, status: 'active' } })))
     return invalid('Lớp không khả dụng.');
   const b = await req.json(),

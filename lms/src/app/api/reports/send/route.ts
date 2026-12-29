@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from 'next/server';
 import { createHash } from 'node:crypto';
 import { prisma } from '@/lib/db';
 import { requireRole } from '@/lib/auth';
+import { assertClassAccess } from '@/lib/staff-scope';
 import {
   buildParentReportEmailHtml,
   parseMailboxList,
@@ -21,6 +22,10 @@ export async function POST(req: NextRequest) {
     if (!['test', 'batch', 'preview'].includes(mode)) return invalid('Chế độ gửi không hợp lệ.');
     const baseUrl = (process.env.NEXT_PUBLIC_APP_URL || req.nextUrl.origin).replace(/\/$/, '');
     const cls = String(body.classId || '');
+    if (cls) {
+      const denied = await assertClassAccess(auth.user, cls);
+      if (denied) return denied;
+    }
     const sessionId = body.sessionId ? String(body.sessionId) : undefined;
     const periodLabel =
       String(body.periodLabel || '').trim() ||

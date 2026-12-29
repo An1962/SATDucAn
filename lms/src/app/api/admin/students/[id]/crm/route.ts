@@ -1,12 +1,15 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { prisma } from '@/lib/db';
 import { requireRole } from '@/lib/auth';
+import { assertStudentAccess } from '@/lib/staff-scope';
 
 export async function GET(_req: NextRequest, context: { params: Promise<{ id: string }> }) {
   const auth = await requireRole(['admin', 'ta']);
   if (auth.error) return auth.error;
 
   const { id } = await context.params;
+  const denied = await assertStudentAccess(auth.user, id);
+  if (denied) return denied;
   const [payments, notes] = await Promise.all([
     prisma.tuitionPayment.findMany({
       where: { studentId: id },
@@ -30,6 +33,8 @@ export async function POST(req: NextRequest, context: { params: Promise<{ id: st
   if (auth.error) return auth.error;
 
   const { id } = await context.params;
+  const denied = await assertStudentAccess(auth.user, id);
+  if (denied) return denied;
   const body = await req.json().catch(() => null);
   const kind = String(body?.kind || '');
 
@@ -96,6 +101,8 @@ export async function PATCH(req: NextRequest, context: { params: Promise<{ id: s
   if (auth.error) return auth.error;
 
   const { id } = await context.params;
+  const denied = await assertStudentAccess(auth.user, id);
+  if (denied) return denied;
   const body = await req.json().catch(() => null);
   const paymentId = String(body?.paymentId || '').trim();
   const status = ['paid', 'partial', 'pending'].includes(body?.status) ? String(body.status) : '';
@@ -124,6 +131,8 @@ export async function DELETE(req: NextRequest, context: { params: Promise<{ id: 
   if (auth.error) return auth.error;
 
   const { id } = await context.params;
+  const denied = await assertStudentAccess(auth.user, id);
+  if (denied) return denied;
   const kind = req.nextUrl.searchParams.get('kind');
   const itemId = req.nextUrl.searchParams.get('itemId')?.trim();
 

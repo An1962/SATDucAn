@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from 'next/server';
 import bcrypt from 'bcryptjs';
 import { prisma } from '@/lib/db';
 import { requireRole } from '@/lib/auth';
+import { assertClassAccess } from '@/lib/staff-scope';
 import { cleanPhone } from '@/lib/roster';
 
 export async function POST(req: NextRequest, context: { params: Promise<{ id: string }> }) {
@@ -9,6 +10,8 @@ export async function POST(req: NextRequest, context: { params: Promise<{ id: st
   if (auth.error) return auth.error;
 
   const { id: classId } = await context.params;
+  const denied = await assertClassAccess(auth.user, classId);
+  if (denied) return denied;
   try {
     const body = await req.json();
     const email = String(body?.email || '')

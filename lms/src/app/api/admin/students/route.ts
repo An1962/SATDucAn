@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from 'next/server';
 import bcrypt from 'bcryptjs';
 import { prisma } from '@/lib/db';
 import { requireRole } from '@/lib/auth';
+import { getTaAssignedClassIds } from '@/lib/staff-scope';
 import { cleanPhone } from '@/lib/roster';
 
 export async function GET(req: NextRequest) {
@@ -12,6 +13,10 @@ export async function GET(req: NextRequest) {
   const q = (req.nextUrl.searchParams.get('q') || '').trim();
 
   const whereClause: Record<string, unknown> = { role: 'student' };
+  if (auth.user.role === 'ta') {
+    const taClassIds = await getTaAssignedClassIds(auth.user.id);
+    whereClause.classMemberships = { some: { classId: { in: taClassIds }, memberRole: 'student' } };
+  }
   if (tab === 'self_registered') {
     whereClause.source = 'self_registered';
   } else if (tab === 'admin_created') {

@@ -8,13 +8,19 @@ export async function GET() {
 
   const { user } = auth;
   const whereClause =
-    user.role !== 'student'
+    user.role === 'admin'
       ? {}
-      : {
-          members: {
-            some: { userId: user.id },
-          },
-        };
+      : user.role === 'ta'
+        ? {
+            members: {
+              some: { userId: user.id, memberRole: 'ta' },
+            },
+          }
+        : {
+            members: {
+              some: { userId: user.id },
+            },
+          };
 
   const classes = await prisma.class.findMany({
     where: { ...whereClause, status: 'active' },

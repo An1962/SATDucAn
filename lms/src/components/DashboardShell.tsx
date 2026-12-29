@@ -19,6 +19,7 @@ const STAFF_GROUPS: NavGroup[] = [
       { href: '/ta/gradebook', label: 'Điểm danh & Bảng điểm' },
       { href: '/admin/classes', label: 'Lớp học & Checklist' },
       { href: '/admin/students', label: 'Học viên' },
+      { href: '/admin/staff', label: 'Nhân sự & Phân quyền TA', adminOnly: true },
       { href: '/ta/assignments', label: 'Chi tiết bài nộp' },
     ],
   },
